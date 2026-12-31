@@ -62,7 +62,7 @@ describe('Deterministic registry', () => {
     it('should have hermes implementation deployed into deterministic address', async () => {
         // Address depends on `hermesGasLimit` above and on exact bytecode, so it have to be updated after any change
         // in HermesImplementation, contracts it imports (even in comments) or compiler settings.
-        const expectedAddress = '0xB71d329F7f22c366AC74975b9Ff7C9ff00D02E9b'
+        const expectedAddress = '0x7fA64a92c0CE652440F181F418410387a0B7C000'
         expect(await registry.getHermesImplementation()).to.be.equal(expectedAddress)
     })
 })

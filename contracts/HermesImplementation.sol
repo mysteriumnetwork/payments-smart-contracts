@@ -24,7 +24,8 @@ contract HermesImplementation is FundsRecovery, Utils {
     uint16 constant PUNISHMENT_PERCENT = 4;    // 0.04%
 
     IdentityRegistry internal registry;
-    address internal operator;                 // TODO have master operator who could change operator or manage funds
+    address internal operator;                 // signs payment promises, can be changed only by owner
+    bool internal settlementsPaused;           // emergency stop of all payouts made using promises
 
     uint256 internal totalStake;               // total amount staked by providers
 
@@ -60,6 +61,10 @@ contract HermesImplementation is FundsRecovery, Utils {
 
     function getOperator() public view returns (address) {
         return operator;
+    }
+
+    function areSettlementsPaused() public view returns (bool) {
+        return settlementsPaused;
     }
 
     function getChannelId(address _identity) public view returns (bytes32) {
@@ -109,6 +114,9 @@ contract HermesImplementation is FundsRecovery, Utils {
     event HermesPunishmentActivated(uint256 activationBlockTime);
     event HermesPunishmentDeactivated();
     event HermesStakeReturned(address beneficiary);
+    event OperatorChanged(address indexed previousOperator, address indexed newOperator);
+    event SettlementsPaused();
+    event SettlementsResumed();
 
     /*
       ------------------------------------------- SETUP -------------------------------------------
@@ -166,6 +174,7 @@ contract HermesImplementation is FundsRecovery, Utils {
             isHermesActive(),
             "Hermes: hermes have to be in active state"
         ); // if hermes is not active, then users can only take stake back
+        require(!settlementsPaused, "Hermes: settlements are paused");
         require(
             validatePromise(_channelId, _amount, _transactorFee, _preimage, _signature),
             "Hermes: have to be properly signed payment promise"
@@ -425,6 +434,28 @@ contract HermesImplementation is FundsRecovery, Utils {
         require(getStatus() == Status.Paused, "Hermes: have to be in paused state");
         status = Status.Active;
         emit ChannelOpeningActivated();
+    }
+
+    // Promises signed by previous operator become invalid, so not settled ones have to be signed again by new operator.
+    // Registry remembers the first operator forever: hermes address depends on it and only its key can change hermes URL.
+    // So hermes should be registered using separate safely kept key, which never signs promises.
+    function setOperator(address _newOperator) public onlyOwner {
+        require(_newOperator != address(0), "Hermes: operator have to be set");
+        emit OperatorChanged(operator, _newOperator);
+        operator = _newOperator;
+    }
+
+    // Stops all payouts made using promises. Payments into hermes, stake return and owner's withdrawals are not affected.
+    function pauseSettlements() public onlyOwner {
+        require(!settlementsPaused, "Hermes: settlements are already paused");
+        settlementsPaused = true;
+        emit SettlementsPaused();
+    }
+
+    function resumeSettlements() public onlyOwner {
+        require(settlementsPaused, "Hermes: settlements are not paused");
+        settlementsPaused = false;
+        emit SettlementsResumed();
     }
 
     function closeHermes() public onlyOwner {

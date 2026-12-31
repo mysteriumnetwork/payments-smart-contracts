@@ -17,12 +17,11 @@ contract ChannelImplementation is FundsRecovery, Utils {
     uint256 internal lastNonce;
 
     struct Hermes {
-        address operator;          // signing address
         address contractAddress;   // hermes smart contract address, funds will be send there
         uint256 settled;           // total amount already settled by hermes
     }
 
-    Hermes public hermes;
+    Hermes internal hermesState;
     address public operator;          // channel operator = sha3(IdentityPublicKey)[:20]
     IUniswapV2Router internal dex;    // any uniswap v2 compatible dex router address
 
@@ -60,11 +59,17 @@ contract ChannelImplementation is FundsRecovery, Utils {
 
         operator = _identity;
         transferOwnership(operator);
-        hermes = Hermes(IHermesContract(_hermesId).getOperator(), _hermesId, 0);
+        hermesState = Hermes(_hermesId, 0);
     }
 
     function isInitialized() public view returns (bool) {
         return operator != address(0);
+    }
+
+    // Returns current hermes operator, hermes address and total amount settled by hermes
+    function hermes() public view returns (address hermesOperator, address contractAddress, uint256 settled) {
+        address _hermesId = hermesState.contractAddress;
+        return (IHermesContract(_hermesId).getOperator(), _hermesId, hermesState.settled);
     }
 
     /*
@@ -82,7 +87,7 @@ contract ChannelImplementation is FundsRecovery, Utils {
         require(_signer == operator, "have to be signed by channel operator");
 
         // Calculate amount of tokens to be claimed.
-        uint256 _unpaidAmount = _amount - hermes.settled;
+        uint256 _unpaidAmount = _amount - hermesState.settled;
         require(_unpaidAmount > 0, "amount to settle should be greater that already settled");
 
         // If signer has less tokens than asked to transfer, we can transfer as much as he has already
@@ -94,17 +99,17 @@ contract ChannelImplementation is FundsRecovery, Utils {
         }
 
         // Increase already paid amount
-        hermes.settled = hermes.settled + _unpaidAmount;
+        hermesState.settled = hermesState.settled + _unpaidAmount;
 
         // Send tokens
-        token.transfer(hermes.contractAddress, _unpaidAmount - _transactorFee);
+        token.transfer(hermesState.contractAddress, _unpaidAmount - _transactorFee);
 
         // Pay fee to transaction maker
         if (_transactorFee > 0) {
             token.transfer(msg.sender, _transactorFee);
         }
 
-        emit PromiseSettled(hermes.contractAddress, _unpaidAmount, hermes.settled, _lock);
+        emit PromiseSettled(hermesState.contractAddress, _unpaidAmount, hermesState.settled, _lock);
     }
 
     // Fast funds withdrawal is possible when hermes agrees that given amount of funds can be withdrawn
@@ -118,7 +123,8 @@ contract ChannelImplementation is FundsRecovery, Utils {
         require(_firstSigner == operator, "Channel: have to be signed by operator");
 
         address _secondSigner = _msgHash.recover(_hermesSignature);
-        require(_secondSigner == hermes.operator, "Channel: have to be signed by hermes");
+        (address _hermesOperator,,) = hermes();
+        require(_secondSigner == _hermesOperator, "Channel: have to be signed by hermes");
 
         // Pay fee to transaction maker
         if (_transactorFee > 0) {

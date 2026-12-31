@@ -141,4 +141,39 @@ describe('Fast withdrawal from consumer channel', () => {
             request.hermesSignature
         )).to.be.revertedWith('Channel: _validUntil have to be greater than or equal to current block timestamp')
     })
+
+    it("should require signature of new operator after hermes operator is changed", async () => {
+        const newOperator = wallet.generateAccount()
+        expect((await channel.hermes()).toObject()).to.be.deep.equal({
+            hermesOperator: hermes.address,
+            contractAddress: hermesImplementation.target,
+            settled: OneToken * 2n
+        })
+        await hermesImplementation.connect(wallet.getSigner(hermes, ethers.provider)).setOperator(newOperator.address)
+
+        // Channel always returns current operator, in the same order as channels deployed before
+        expect((await channel.hermes()).toObject()).to.be.deep.equal({
+            hermesOperator: newOperator.address,
+            contractAddress: hermesImplementation.target,
+            settled: OneToken * 2n
+        })
+
+        const beneficiary = otherAccounts[2].address
+        const validUntil = await time.latest() + 60
+        const nonce = 2
+
+        const oldRequest = signFastWithdrawal(ChainID, channel.target, OneToken, Zero, beneficiary, validUntil, nonce, identity, hermes)
+        await expect(channel.fastExit(
+            oldRequest.amount,
+            oldRequest.fee,
+            oldRequest.beneficiary,
+            oldRequest.validUntil,
+            oldRequest.identitySignature,
+            oldRequest.hermesSignature
+        )).to.be.revertedWith('Channel: have to be signed by hermes')
+
+        const request = signFastWithdrawal(ChainID, channel.target, OneToken, Zero, beneficiary, validUntil, nonce, identity, newOperator)
+        await channel.fastExit(request.amount, request.fee, request.beneficiary, request.validUntil, request.identitySignature, request.hermesSignature)
+        expect(await token.balanceOf(beneficiary)).to.be.equal(OneToken)
+    })
 })
