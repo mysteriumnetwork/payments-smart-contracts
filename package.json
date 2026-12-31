@@ -9,7 +9,7 @@
     },
     "scripts": {
         "build": "hardhat build",
-        "test": "hardhat test test/beneficiary.js test/channel.js test/fastWithdrawal.js test/fundsRecovery.js test/fundsRecoveryByCheque.js test/greenpaths.js test/multiHermes.js test/registry.js"
+        "test": "hardhat test test/beneficiary.js test/channel.js test/fastWithdrawal.js test/fundsRecovery.js test/fundsRecoveryByCheque.js test/greenpaths.js test/hermes.js test/hermesFee.js test/hermesPayAndSettle.js test/multiHermes.js test/registry.js"
     },
     "repository": {
         "type": "git",

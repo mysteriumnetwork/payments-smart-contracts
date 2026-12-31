@@ -1,117 +1,113 @@
-const { BN } = require('web3-utils')
-const chai = require('chai')
-chai.use(require('chai-as-promised'))
-chai.use(require('chai-bn')(BN))
-chai.should()
-const expect = chai.expect
-
-const {
+import { expect } from 'chai'
+import { network } from 'hardhat'
+import {
     calcFee,
     topUpTokens,
     setupDEX,
     generateChannelId,
     genCreate2Address
-} = require('./utils/index.js')
-const {
+} from './utils/index.js'
+import {
     singPayAndSettleBeneficiary,
     signConsumerChannelOpening,
     generatePromise
-} = require('./utils/client.js')
-const wallet = require('./utils/wallet.js')
-const { Contract } = require('@ethersproject/contracts')
+} from './utils/client.js'
+import * as wallet from './utils/wallet.js'
 
-const MystToken = artifacts.require("TestMystToken")
-const Registry = artifacts.require("Registry")
-const HermesImplementation = artifacts.require("HermesImplementation")
-const ChannelImplementation = artifacts.require("ChannelImplementation")
+const { ethers } = await network.create()
+const [txMaker, ...accounts] = await ethers.getSigners()
+const otherAccounts = accounts.map(account => account.address)
 
-const OneToken = web3.utils.toWei(new BN('100000000'), 'wei')
-const Zero = new BN(0)
-const ZeroAddress = '0x0000000000000000000000000000000000000000'
-const Thousand = new BN(1000)
+const OneToken = 100000000n
+const Zero = 0n
+const ZeroAddress = ethers.ZeroAddress
 const ChainID = 1
 const hermesURL = Buffer.from('http://test.hermes')
 
 const provider = wallet.generateAccount()
 const operatorPrivKey = Buffer.from('d6dd47ec61ae1e85224cec41885eec757aa77d518f8c26933e5d9f0cda92f3c3', 'hex')
 const hermesOperator = wallet.generateAccount(operatorPrivKey)
-const hermesFee = new BN('1000') // hermes takes 10%
+const hermesFee = 1000n // hermes takes 10%
 
-const minStake = new BN(0)
-const maxStake = new BN(1000000)
+const minStake = 0n
+const maxStake = 1000000n
 
 
-contract('Pay and settle', ([txMaker, operatorAddress, ...otherAccounts]) => {
+describe('Pay and settle', () => {
     let token, hermes, registry, channelImplementation
     before(async () => {
-        token = await MystToken.new()
+        token = await ethers.deployContract('TestMystToken')
         const dex = await setupDEX(token, txMaker)
-        channelImplementation = await ChannelImplementation.new()
-        const hermesImplementation = await HermesImplementation.new()
-        registry = await Registry.new()
-        await registry.initialize(token.address, dex.address, OneToken, channelImplementation.address, hermesImplementation.address, ZeroAddress)
+        channelImplementation = await ethers.deployContract('ChannelImplementation')
+        const hermesImplementation = await ethers.deployContract('HermesImplementation')
+        registry = await ethers.deployContract('Registry')
+        await registry.initialize(token, dex, OneToken, channelImplementation, hermesImplementation, ZeroAddress)
 
         // Topup some tokens into txMaker address so it could register hermes
         await topUpTokens(token, txMaker, OneToken)
-        await token.approve(registry.address, OneToken.add(OneToken))   // approve enough so it would enough for any case
+        await token.approve(registry, OneToken + OneToken)   // approve enough so it would enough for any case
     })
 
     it("should register and initialize hermes", async () => {
-        await registry.registerHermes(operatorAddress, OneToken, hermesFee, minStake, maxStake, hermesURL)
-        const hermesId = await registry.getHermesAddress(operatorAddress)
+        await registry.registerHermes(hermesOperator.address, OneToken, hermesFee, minStake, maxStake, hermesURL)
+        const hermesId = await registry.getHermesAddress(hermesOperator.address)
         expect(await registry.isHermes(hermesId)).to.be.true
 
         // Initialise hermes object
-        hermes = await HermesImplementation.at(hermesId)
+        hermes = await ethers.getContractAt('HermesImplementation', hermesId)
 
         // Topup some balance for hermes
-        topUpTokens(token, hermes.address, OneToken)
+        await topUpTokens(token, hermes, OneToken)
     })
 
     it("should register provider and settle first tokens into his consumer channel", async () => {
         // Create consumer channel
-        const signature = signConsumerChannelOpening(registry.address, hermes.address, Zero, provider)
-        await registry.openConsumerChannel(hermes.address, Zero, signature)
+        const signature = signConsumerChannelOpening(registry.target, hermes.target, Zero, provider)
+        await registry['openConsumerChannel(address,uint256,bytes)'](hermes.target, Zero, signature)
         expect(await registry.isRegistered(provider.address)).to.be.true
 
-        const expectedBeneficiary = await genCreate2Address(provider.address, hermes.address, registry, channelImplementation.address)
+        const expectedBeneficiary = await genCreate2Address(provider.address, hermes.target, registry, channelImplementation)
         const beneficiary = await registry.getBeneficiary(provider.address)
-        expect(beneficiary.toLowerCase()).to.be.equal(expectedBeneficiary)
+        expect(beneficiary).to.be.equal(expectedBeneficiary)
 
         // Earn some token and settle them
-        const amountToPay = new BN('500')
-        const channelId = generateChannelId(provider.address, hermes.address)
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
+        const amountToPay = 500n
+        const channelId = generateChannelId(provider.address, hermes.target)
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
 
         const promise = generatePromise(amountToPay, Zero, channelState, hermesOperator, provider.address)
         await hermes.settlePromise(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature)
 
         const fee = calcFee(amountToPay, hermesFee)
-        expect(await token.balanceOf(beneficiary)).to.be.bignumber.equal(amountToPay.sub(fee))
+        expect(await token.balanceOf(beneficiary)).to.be.equal(amountToPay - fee)
     })
 
     it("should not take fee during payAndSettle request", async () => {
-        const amountToPay = new BN('500')
+        const amountToPay = 500n
         const beneficiary = otherAccounts[0]
-        const channelId = generateChannelId(provider.address, hermes.address, 'withdrawal')
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
+        const channelId = generateChannelId(provider.address, hermes.target, 'withdrawal')
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
 
         const promise = generatePromise(amountToPay, Zero, channelState, hermesOperator, provider.address)
         const beneficiarySignature = singPayAndSettleBeneficiary(ChainID, channelId, amountToPay, promise.lock, beneficiary, provider)
         await hermes.payAndSettle(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature, beneficiary, beneficiarySignature)
 
-        expect(await token.balanceOf(beneficiary)).to.be.bignumber.equal(amountToPay)
+        expect(await token.balanceOf(beneficiary)).to.be.equal(amountToPay)
 
         // should fail settling same promise second time
-        await hermes.payAndSettle(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature, beneficiary, beneficiarySignature).should.be.rejected
+        await expect(
+            hermes.payAndSettle(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature, beneficiary, beneficiarySignature)
+        ).to.be.revertedWith('Hermes: amount to settle should cover transactor fee')
     })
 
     it("should reject settling promise signed for `withdrawal` channel", async () => {
-        const amountToPay = new BN('500')
-        const channelId = generateChannelId(provider.address, hermes.address, 'withdrawal')
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
+        const amountToPay = 500n
+        const channelId = generateChannelId(provider.address, hermes.target, 'withdrawal')
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
 
         const promise = generatePromise(amountToPay, Zero, channelState, hermesOperator, provider.address)
-        await hermes.settlePromise(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature).should.be.rejected
+        await expect(
+            hermes.settlePromise(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature)
+        ).to.be.revertedWith('Hermes: have to be properly signed payment promise')
     })
 })
