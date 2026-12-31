@@ -2,7 +2,6 @@
 pragma solidity 0.8.9;
 
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import { IUniswapV2Router } from "./interfaces/IUniswapV2Router.sol";
 import { IERC20Token } from "./interfaces/IERC20Token.sol";
 import { FundsRecovery } from "./FundsRecovery.sol";
 import { Utils } from "./Utils.sol";
@@ -33,7 +32,6 @@ contract HermesImplementation is FundsRecovery, Utils {
     uint256 internal maxStake;                 // maximal allowed provider's stake
     uint256 internal hermesStake;              // hermes stake is used to prove hermes' sustainability
     uint256 internal closingTimelock;          // blocknumber after which getting stake back will become possible
-    IUniswapV2Router internal dex;             // any uniswap v2 compatible dex router address
 
     enum Status { Active, Paused, Punishment, Closed } // hermes states
     Status internal status;
@@ -118,7 +116,8 @@ contract HermesImplementation is FundsRecovery, Utils {
 
     // Because of proxy pattern this function is used insted of constructor.
     // Have to be called right after proxy deployment.
-    function initialize(address _token, address _operator, uint16 _fee, uint256 _minStake, uint256 _maxStake, address payable _dexAddress) public virtual {
+    // Last parameter (dex address) is not used anymore, but already deployed Registry still sends it.
+    function initialize(address _token, address _operator, uint16 _fee, uint256 _minStake, uint256 _maxStake, address payable) public virtual {
         require(!isInitialized(), "Hermes: have to be not initialized");
         require(_token != address(0), "Hermes: token can't be deployd into zero address");
         require(_operator != address(0), "Hermes: operator have to be set");
@@ -132,10 +131,6 @@ contract HermesImplementation is FundsRecovery, Utils {
         minStake = _minStake;
         maxStake = _maxStake;
         hermesStake = token.balanceOf(address(this));
-
-        // Approving all myst for dex, because MYST token's `transferFrom` is cheaper when there is approval of uint(-1)
-        token.approve(_dexAddress, type(uint256).max);
-        dex = IUniswapV2Router(_dexAddress);
 
         transferOwnership(_operator);
     }
@@ -245,25 +240,6 @@ contract HermesImplementation is FundsRecovery, Utils {
         token.transfer(_newBeneficiary, _amountToTransfer);
 
         emit PromiseSettled(_identity, _channelId, _newBeneficiary, _amountToTransfer, _fees, _preimage);
-    }
-
-    function settleWithDEX(address _identity, uint256 _amount, uint256 _transactorFee, bytes32 _preimage, bytes memory _signature) public {
-        address _beneficiary = registry.getBeneficiary(_identity);
-        require(_beneficiary != address(0), "Hermes: identity have to be registered, beneficiary have to be set");
-
-        // Calculate amount to transfer and settle promise
-        bytes32 _channelId = getChannelId(_identity);
-        (uint256 _amountToTransfer, uint256 _fees) = _settlePromise(_channelId, _amount, _transactorFee, _preimage, _signature, true, false);
-
-        // Transfer funds into beneficiary wallet via DEX
-        uint amountOutMin = 0;
-        address[] memory path = new address[](2);
-        path[0] = address(token);
-        path[1] = dex.WETH();
-
-        dex.swapExactTokensForETH(_amountToTransfer, amountOutMin, path, _beneficiary, block.timestamp);
-
-        emit PromiseSettled(_identity, _channelId, _beneficiary, _amountToTransfer, _fees, _preimage);
     }
 
     /*

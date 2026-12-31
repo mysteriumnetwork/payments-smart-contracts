@@ -271,24 +271,19 @@ describe('Hermes Contract Implementation tests', () => {
         ).to.be.revertedWithPanic(0x11) // arithmetic underflow
     })
 
-    /**
-     * Testing promise settlement via uniswap
-     */
+    it("should not be able to swap tokens via dex", async () => {
+        expect(hermes.interface.hasFunction('settleWithDEX')).to.be.false
 
-    it("should settle into ETH", async () => {
+        // Function was removed, call with its old signature should fail
+        const oldInterface = new ethers.Interface(['function settleWithDEX(address,uint256,uint256,bytes32,bytes)'])
         const channelId = generateChannelId(identityC.address, hermes.target)
         const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
-        const amountToPay = 100n
-        const expectedETHAmount = 49n // 100 MYST --> 49 ETH given 10000000/5000000 liquidity pool.
-        const balanceBefore = await ethers.provider.getBalance(beneficiaryC)
+        const promise = generatePromise(100n, Zero, channelState, operator, identityC.address)
+        const data = oldInterface.encodeFunctionData('settleWithDEX', [promise.identity, promise.amount, promise.fee, promise.lock, promise.signature])
+        await expect(txMaker.sendTransaction({ to: hermes, data })).to.be.revertedWithoutReason(ethers)
 
-        promise = generatePromise(amountToPay, 0n, channelState, operator, identityC.address)
-        await expect(
-            hermes.settleWithDEX(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature)
-        ).to.emit(hermes, 'PromiseSettled').withArgs(identityC.address, channelId, beneficiaryC, amountToPay, Zero, promise.lock)
-
-        const balanceAfter = await ethers.provider.getBalance(beneficiaryC)
-        expect(balanceAfter).to.be.equal(balanceBefore + expectedETHAmount)
+        // Dex should have no access to hermes funds
+        expect(await token.allowance(hermes, dex)).to.be.equal(Zero)
     })
 
     /**
