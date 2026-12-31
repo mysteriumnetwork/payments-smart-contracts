@@ -23,7 +23,7 @@
     },
     "homepage": "https://github.com/mysteriumnetwork/payments-smart-contracts#readme",
     "dependencies": {
-        "@openzeppelin/contracts": "4.3.2"
+        "@openzeppelin/contracts": "4.9.6"
     },
     "devDependencies": {
         "@nomicfoundation/hardhat-ethers": "^4.2.3",

@@ -205,6 +205,7 @@ describe('Hermes stake and punishment management', () => {
 
     it('should fail resolving emergency when txMaker balance is not enough', async () => {
         expect(await hermes.isHermesActive()).to.be.false
+        await token.approve(hermes, OneToken)
         await expect(hermes.resolveEmergency()).to.be.revertedWith('ERC20: transfer amount exceeds balance')
     })
 
