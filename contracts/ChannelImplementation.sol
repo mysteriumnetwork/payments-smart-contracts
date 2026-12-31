@@ -4,7 +4,6 @@ pragma solidity 0.8.9;
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import { IERC20Token } from "./interfaces/IERC20Token.sol";
 import { IHermesContract } from "./interfaces/IHermesContract.sol";
-import { IUniswapV2Router } from "./interfaces/IUniswapV2Router.sol";
 import { FundsRecovery } from "./FundsRecovery.sol";
 import { Utils } from "./Utils.sol";
 
@@ -23,7 +22,6 @@ contract ChannelImplementation is FundsRecovery, Utils {
 
     Hermes internal hermesState;
     address public operator;          // channel operator = sha3(IdentityPublicKey)[:20]
-    IUniswapV2Router internal dex;    // any uniswap v2 compatible dex router address
 
     event PromiseSettled(address beneficiary, uint256 amount, uint256 totalSettled, bytes32 lock);
     event Withdraw(address beneficiary, uint256 amount);
@@ -32,25 +30,16 @@ contract ChannelImplementation is FundsRecovery, Utils {
       ------------------------------------------- SETUP -------------------------------------------
     */
 
-    // Fallback function - exchange received ETH into MYST
-    receive() external payable {
-        address[] memory path = new address[](2);
-        path[0] = dex.WETH();
-        path[1] = address(token);
-
-        dex.swapExactETHForTokens{value: msg.value}(0, path, address(this), block.timestamp);
-    }
-
     // Because of proxy pattern this function is used insted of constructor.
     // Have to be called right after proxy deployment.
-    function initialize(address _token, address _dexAddress, address _identity, address _hermesId, uint256 _fee) public {
+    // Second parameter (dex address) is not used anymore, but already deployed Registry still sends it.
+    function initialize(address _token, address, address _identity, address _hermesId, uint256 _fee) public {
         require(!isInitialized(), "Is already initialized");
         require(_identity != address(0), "Identity can't be zero");
         require(_hermesId != address(0), "HermesID can't be zero");
         require(_token != address(0), "Token can't be deployd into zero address");
 
         token = IERC20Token(_token);
-        dex = IUniswapV2Router(_dexAddress);
 
         // Transfer required fee to msg.sender (most probably Registry)
         if (_fee > 0) {

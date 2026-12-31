@@ -120,23 +120,14 @@ describe('Channel Contract Implementation tests', () => {
         ).to.be.revertedWith('have to be signed by channel operator')
     })
 
-    /**
-     * Testing topup with ETH via DEX
-     */
-    it('should exchange ethers into tokens', async () => {
-        const userAccount = otherAccounts[0]
+    it('should reject ethers', async () => {
         const initialChannelBalance = await token.balanceOf(channel)
-        const ethersAmount = 2000n
-        const expectedTokens = 3987n
 
-        // Send some ethers into payment channel
-        await userAccount.sendTransaction({
-            to: channel,
-            value: ethersAmount,
-            gasLimit: 200000
-        })
+        await expect(
+            otherAccounts[0].sendTransaction({ to: channel, value: 2000n })
+        ).to.be.revertedWithoutReason(ethers)
 
-        const channelBalance = await token.balanceOf(channel)
-        expect(channelBalance).to.be.equal(initialChannelBalance + expectedTokens)
+        expect(await ethers.provider.getBalance(channel)).to.be.equal(0n)
+        expect(await token.balanceOf(channel)).to.be.equal(initialChannelBalance)
     })
 })
