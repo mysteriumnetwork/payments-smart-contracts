@@ -5,13 +5,15 @@ import { Interface } from 'ethers'
 export async function deployImplementation(ethers, contractName, confirmations = 1) {
     const contract = await ethers.deployContract(contractName)
     await contract.deploymentTransaction().wait(confirmations)
-
-    const { deployedBytecode } = await artifacts.readArtifact(contractName)
-    if (await ethers.provider.getCode(contract) !== deployedBytecode) {
-        throw new Error(`Code of ${contractName} deployed into ${contract.target} is different than expected`)
-    }
-
+    await checkCode(ethers, contractName, contract.target)
     return contract.target
+}
+
+export async function checkCode(ethers, contractName, address) {
+    const { deployedBytecode } = await artifacts.readArtifact(contractName)
+    if (await ethers.provider.getCode(address) !== deployedBytecode) {
+        throw new Error(`Code of ${contractName} deployed into ${address} is different than expected`)
+    }
 }
 
 // Transaction which releases new implementations. Only owner of Registry (Safe) can send it.

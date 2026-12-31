@@ -36,12 +36,11 @@ export default defineConfig({
             type: 'edr-simulated',
             chainId: 1
         },
-        // Used by `npm run deploy:polygon`. Deployer needs only some POL for gas, it gets no rights in deployed contracts.
+        // Used by `npm run deploy:polygon`. Transactions are signed by external wallet, so there are no accounts.
         polygon: {
             type: 'http',
             chainId: 137,
-            url: configVariable('POLYGON_RPC_URL'),
-            accounts: [configVariable('DEPLOYER_PRIVATE_KEY')]
+            url: configVariable('POLYGON_RPC_URL')
         },
         // Used by `npm run deploy:testnet`
         testnet: {
