@@ -1,6 +1,7 @@
+.git
 node_modules
 build
-
-package-lock.json
+artifacts
+cache
 
 .env

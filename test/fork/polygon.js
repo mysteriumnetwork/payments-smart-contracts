@@ -8,6 +8,7 @@ import { randomBytes } from 'crypto'
 import { network } from 'hardhat'
 import { generateChannelId, topUpEthers, keccak } from '../utils/index.js'
 import * as wallet from '../utils/wallet.js'
+import { deployImplementation, getReleaseTx } from '../../scripts/deployImplementation.js'
 import {
     signIdentityRegistration,
     singPayAndSettleBeneficiary,
@@ -59,16 +60,15 @@ describe('Live Polygon contracts', function () {
         it('should accept new implementations only from Safe', async () => {
             expect(await registry.getLastImplVer()).to.be.equal(liveImplVer)
 
-            const channelImplementation = await ethers.deployContract('ChannelImplementation')
-            const hermesImplementation = await ethers.deployContract('HermesImplementation')
-            await expect(
-                registry.connect(stranger).setImplementations(channelImplementation, hermesImplementation)
-            ).to.be.revertedWith('Ownable: caller is not the owner')
-            await registry.connect(safe).setImplementations(channelImplementation, hermesImplementation)
+            const channelImplementation = await deployImplementation(ethers, 'ChannelImplementation')
+            const hermesImplementation = await deployImplementation(ethers, 'HermesImplementation')
+            const releaseTx = getReleaseTx(registryAddress, channelImplementation, hermesImplementation)
+            await expect(stranger.sendTransaction(releaseTx)).to.be.revertedWith('Ownable: caller is not the owner')
+            await safe.sendTransaction(releaseTx)
 
             expect(await registry.getLastImplVer()).to.be.equal(liveImplVer + 1n)
-            expect(await registry['getChannelImplementation()']()).to.be.equal(channelImplementation.target)
-            expect(await registry['getHermesImplementation()']()).to.be.equal(hermesImplementation.target)
+            expect(await registry['getChannelImplementation()']()).to.be.equal(channelImplementation)
+            expect(await registry['getHermesImplementation()']()).to.be.equal(hermesImplementation)
         })
     })
 

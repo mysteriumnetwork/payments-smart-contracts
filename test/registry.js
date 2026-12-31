@@ -28,7 +28,7 @@ describe('Deterministic registry', () => {
         dex = await setupDEX(token, txMaker)
         channelImplementation = await ethers.deployContract('ChannelImplementation')
 
-        const [registryAddress, hermesImplementationAddress] = await deployRegistry(txMaker, { registryGasLimit: 3300000, hermesGasLimit: 3700000 })
+        const [registryAddress, hermesImplementationAddress] = await deployRegistry(txMaker)
         registry = await ethers.getContractAt('Registry', registryAddress)
         hermesImplementation = await ethers.getContractAt('HermesImplementation', hermesImplementationAddress)
 

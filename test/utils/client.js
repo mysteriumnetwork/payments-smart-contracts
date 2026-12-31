@@ -202,7 +202,7 @@ export function generatePromise(amountToPay, fee, channelState, operator, receiv
     const amount = channelState.settled + amountToPay + fee // we're signing always increasing amount to settle
     const R = randomBytes(32)
     const hashlock = keccak(R)
-    const chainId = 1  // 1 - mainnet or ganache, 5 - goerli
+    const chainId = 1  // 1 - mainnet or hardhat, 5 - goerli
     return Object.assign({},
         createPromise(chainId, channelState.channelId, amount, fee, hashlock, operator, receiver),
         { lock: R }
@@ -211,7 +211,7 @@ export function generatePromise(amountToPay, fee, channelState, operator, receiv
 
 export function createPromise(chainId, channelId, amount, fee, hashlock, operator, receiver) {
     const message = Buffer.concat([
-        toBytes32Buffer(chainId),  // chainId, 1 - mainnet or ganache, 5 - goerli
+        toBytes32Buffer(chainId),  // chainId, 1 - mainnet or hardhat, 5 - goerli
         toBytes32Buffer(channelId),  // channelId = channel address
         toBytes32Buffer(amount),   // total promised amount in this channel
         toBytes32Buffer(fee),      // fee to transfer for msg.sender

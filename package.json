@@ -9,6 +9,11 @@
     },
     "scripts": {
         "build": "hardhat build",
+        "build:release": "hardhat build --build-profile production && node scripts/collectReleaseFiles.js",
+        "flatten": "node scripts/flatten.js",
+        "deploy:dry-run": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js run scripts/deployToPolygon.js --network polygonFork --build-profile production",
+        "deploy:polygon": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js run scripts/deployToPolygon.js --network polygon --build-profile production",
+        "deploy:testnet": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js run scripts/deployToTestnet.js --network testnet",
         "test": "hardhat test test/*.js",
         "test:fork": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js test test/fork/*.js"
     },

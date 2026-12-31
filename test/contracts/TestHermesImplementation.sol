@@ -20,16 +20,7 @@ contract TestHermesImplementation is HermesImplementation {
         return TEST_DELAY_SECONDS;
     }
 
-    function getNow() public view returns (uint256) {
-        return block.timestamp;
-    }
-
     function getTotalStake() public view returns (uint256) {
         return totalStake;
-    }
-
-    uint256 internal jumps;
-    function moveBlock() public {
-        jumps = jumps + 1;
     }
 }

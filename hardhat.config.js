@@ -36,13 +36,26 @@ export default defineConfig({
             type: 'edr-simulated',
             chainId: 1
         },
-        // Local copy of live Polygon, used by `npm run test:fork`. RPC provider have to support historical blocks.
+        // Used by `npm run deploy:polygon`. Deployer needs only some POL for gas, it gets no rights in deployed contracts.
+        polygon: {
+            type: 'http',
+            chainId: 137,
+            url: configVariable('POLYGON_RPC_URL'),
+            accounts: [configVariable('DEPLOYER_PRIVATE_KEY')]
+        },
+        // Used by `npm run deploy:testnet`
+        testnet: {
+            type: 'http',
+            url: configVariable('TESTNET_RPC_URL'),
+            accounts: [configVariable('DEPLOYER_PRIVATE_KEY')]
+        },
+        // Local copy of live Polygon, used by `npm run test:fork` and `npm run deploy:dry-run`. RPC provider have to support historical blocks.
         polygonFork: {
             type: 'edr-simulated',
             chainId: 137,
             forking: {
                 url: configVariable('POLYGON_RPC_URL'),
-                blockNumber: 99984255  // 2026-12-31 01:51 UTC, before funds were taken from Hermes v3
+                blockNumber: 99984255  // 2026-12-31 01:51 UTC
             }
         }
     }

@@ -1,8 +1,9 @@
-FROM node:12.16.3
+FROM node:26-bookworm
 
 WORKDIR /src
-ADD . /src
 
-RUN npm i
-RUN npm run compile
+COPY package.json package-lock.json ./
+RUN npm ci
 
+COPY . .
+RUN npm run build:release

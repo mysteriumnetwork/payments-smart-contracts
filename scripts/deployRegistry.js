@@ -41,7 +41,7 @@ async function deploy(account, contractName, gasLimit) {
 
 // Deploys Registry and HermesImplementation into deterministic addresses.
 // Gas limit is part of the signed transaction, so changing it changes the address too.
-export async function deployRegistry(account, { registryGasLimit = 3123766, hermesGasLimit = 3608745 } = {}) {
+export async function deployRegistry(account, { registryGasLimit = 3300000, hermesGasLimit = 3700000 } = {}) {
     return [
         await deploy(account, 'Registry', registryGasLimit),
         await deploy(account, 'HermesImplementation', hermesGasLimit)
