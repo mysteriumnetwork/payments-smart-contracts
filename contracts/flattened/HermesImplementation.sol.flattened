@@ -1309,7 +1309,7 @@ contract HermesImplementation is FundsRecovery, Utils {
         uint256 _punishmentUnits = round(_timePassed, _unit) / _unit - 1;
 
         // Using 0.04% of total channels amount per time unit
-        uint256 _punishmentAmount = _punishmentUnits * round(totalStake * PUNISHMENT_PERCENT, 100) / 100;
+        uint256 _punishmentAmount = _punishmentUnits * round(totalStake * PUNISHMENT_PERCENT, 10000) / 10000;
         punishment.amount = punishment.amount + _punishmentAmount;  // XXX alternativelly we could send tokens into BlackHole (0x0000000...)
 
         uint256 _shouldHave = minimalExpectedBalance() + maxStake;  // hermes should have funds for at least one maxStake settlement

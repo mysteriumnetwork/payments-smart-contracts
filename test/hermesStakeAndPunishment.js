@@ -269,9 +269,10 @@ describe('Hermes stake and punishment management', () => {
 
         // Ensure channel's stake
         const amount = 1000n
-        await topUpTokens(token, txMaker, amount)
-        await token.approve(hermes, amount)
-        await hermes.increaseStake(channelId, amount)
+        const stakeIncrease = 999000n
+        await topUpTokens(token, txMaker, stakeIncrease)
+        await token.approve(hermes, stakeIncrease)
+        await hermes.increaseStake(channelId, stakeIncrease)
 
         // Create and settle promise
         const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
@@ -293,6 +294,7 @@ describe('Hermes stake and punishment management', () => {
 
     it('hermes should be punished for not resolving emergency on time', async () => {
         const totalStake = await hermes.getTotalStake()
+        expect(totalStake).to.be.equal(1000000n)
         const { activationBlockTime } = await hermes.punishment()
 
         // Topup tokens into txMaker and approve hermes to use them during resolveEmergency call.
@@ -310,8 +312,8 @@ describe('Hermes stake and punishment management', () => {
         expect(hermesStatus).to.be.equal(0n)
 
         // First unit of time is free, for next 2 started units
-        // punishment amount should be 8% of locked in channels funds (4% per unit).
-        const expectedPunishment = totalStake * 4n * 2n / 100n
+        // punishment amount should be 0.08% of locked in channels funds (0.04% per unit).
+        const expectedPunishment = totalStake * 4n * 2n / 10000n
         const punishmentAmount = (await hermes.punishment()).amount
         expect(punishmentAmount).to.be.equal(expectedPunishment)
 
