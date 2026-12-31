@@ -210,6 +210,38 @@ describe("Channel stake tests", () => {
         expect(beneficiaryBalance).to.be.equal(initialBalance + initialChannelStake)
     })
 
+    it("should fail decreasing stake when request is not signed by provider", async () => {
+        const channelId = generateChannelId(providerA.address, hermes.target)
+        const channel = await hermes.channels(channelId)
+        expect(channel.stake).to.be.equal(minStake)
+
+        const nonce = channel.lastUsedNonce + One
+        const signature = signChannelLoanReturnRequest(channelId, channel.stake, Zero, nonce, providerB)
+
+        await expect(
+            hermes.decreaseStake(providerA.address, channel.stake, Zero, signature)
+        ).to.be.revertedWith('Hermes: have to be signed by channel party')
+    })
+
+    it("should pay transactor fee from returned stake", async () => {
+        const channelId = generateChannelId(providerA.address, hermes.target)
+        const channel = await hermes.channels(channelId)
+        const amount = channel.stake
+        const transactorFee = 5n
+
+        const hermesBalanceBefore = await token.balanceOf(hermes)
+        const beneficiaryBalanceBefore = await token.balanceOf(beneficiaryA)
+        const transactorBalanceBefore = await token.balanceOf(txMaker)
+
+        const nonce = channel.lastUsedNonce + One
+        const signature = signChannelLoanReturnRequest(channelId, amount, transactorFee, nonce, providerA)
+        await hermes.decreaseStake(providerA.address, amount, transactorFee, signature)
+
+        expect(await token.balanceOf(beneficiaryA)).to.be.equal(beneficiaryBalanceBefore + amount - transactorFee)
+        expect(await token.balanceOf(txMaker)).to.be.equal(transactorBalanceBefore + transactorFee)
+        expect(await token.balanceOf(hermes)).to.be.equal(hermesBalanceBefore - amount)
+    })
+
     it("should allow settle into stake to increase channel stake", async () => {
         // Register identity with zero stake
         const channelId = generateChannelId(providerC.address, hermes.target)

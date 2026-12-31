@@ -100,6 +100,27 @@ describe('Pay and settle', () => {
         ).to.be.revertedWith('Hermes: amount to settle should cover transactor fee')
     })
 
+    it("should reject payAndSettle when payout address is not signed by provider", async () => {
+        const amountToPay = 500n
+        const beneficiary = otherAccounts[1]
+        const channelId = generateChannelId(provider.address, hermes.target, 'withdrawal')
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
+        const promise = generatePromise(amountToPay, Zero, channelState, hermesOperator, provider.address)
+
+        // Payout address signed by someone else
+        const stranger = wallet.generateAccount()
+        const strangerSignature = singPayAndSettleBeneficiary(ChainID, channelId, promise.amount, promise.lock, beneficiary, stranger)
+        await expect(
+            hermes.payAndSettle(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature, beneficiary, strangerSignature)
+        ).to.be.revertedWith('Hermes: payAndSettle request should be properly signed')
+
+        // Provider signed different payout address
+        const providerSignature = singPayAndSettleBeneficiary(ChainID, channelId, promise.amount, promise.lock, otherAccounts[2], provider)
+        await expect(
+            hermes.payAndSettle(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature, beneficiary, providerSignature)
+        ).to.be.revertedWith('Hermes: payAndSettle request should be properly signed')
+    })
+
     it("should reject settling promise signed for `withdrawal` channel", async () => {
         const amountToPay = 500n
         const channelId = generateChannelId(provider.address, hermes.target, 'withdrawal')

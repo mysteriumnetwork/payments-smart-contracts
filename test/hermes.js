@@ -114,6 +114,16 @@ describe('Hermes Contract Implementation tests', () => {
         expect(balanceAfter).to.be.equal(balanceBefore + amountToPay)
     })
 
+    it("only registry should be able to open channel", async () => {
+        await expect(
+            hermes.openChannel(identityA.address, 777n)
+        ).to.be.revertedWith('Hermes: only registry can open channels')
+
+        await expect(
+            hermes.connect(operatorSigner).openChannel(identityA.address, 777n)
+        ).to.be.revertedWith('Hermes: only registry can open channels')
+    })
+
     it("should be possible to open channel during registering identity into registry", async () => {
         const initialHermesBalance = await token.balanceOf(hermes)
         const expectedChannelId = generateChannelId(identityB.address, hermes.target)
@@ -339,6 +349,24 @@ describe('Hermes Contract Implementation tests', () => {
         expect(availableBalance).to.be.equal(hermesInitialAvailableBalace)
     })
 
+    it("should reject using same stake return request twice", async () => {
+        const channelId = generateChannelId(identityB.address, hermes.target)
+        const amount = 50n
+
+        // Stake enough for two returns
+        await token.approve(hermes, amount * 2n)
+        await hermes.increaseStake(channelId, amount * 2n)
+
+        const nonce = (await hermes.channels(channelId)).lastUsedNonce + One
+        const signature = signChannelLoanReturnRequest(channelId, amount, Zero, nonce, identityB)
+        await hermes.decreaseStake(identityB.address, amount, Zero, signature)
+
+        await expect(
+            hermes.decreaseStake(identityB.address, amount, Zero, signature)
+        ).to.be.revertedWith('Hermes: have to be signed by channel party')
+        expect((await hermes.channels(channelId)).stake).to.be.equal(amount)
+    })
+
     it("should handle huge channel stakes", async () => {
         const channelId = generateChannelId(identityD.address, hermes.target)
         const amountToLend = maxStake
@@ -472,6 +500,25 @@ describe('Hermes Contract Implementation tests', () => {
         const stakeAfter = (await hermes.getStakeThresholds())[1]
         expect(stakeBefore).to.be.equal(100000n)
         expect(stakeAfter).to.be.equal(333n)
+    })
+
+    it("not hermes owner should be not able to set new maxStake", async () => {
+        const newMaxStake = 1000
+        await expect(hermes.setMaxStake(newMaxStake)).to.be.revertedWith('Ownable: caller is not the owner')
+    })
+
+    it("not hermes owner should be not able to increase hermes stake", async () => {
+        await expect(hermes.increaseHermesStake(100)).to.be.revertedWith('Ownable: caller is not the owner')
+    })
+
+    it("only hermes owner should be able to pause and activate channel opening", async () => {
+        await expect(hermes.pauseChannelOpening()).to.be.revertedWith('Ownable: caller is not the owner')
+        await hermes.connect(hermesOwner).pauseChannelOpening()
+        expect(await hermes.getStatus()).to.be.equal(1n)  // 0 - Active, 1 - Paused, 2 - Punishment, 3 - Closed
+
+        await expect(hermes.activateChannelOpening()).to.be.revertedWith('Ownable: caller is not the owner')
+        await hermes.connect(hermesOwner).activateChannelOpening()
+        expect(await hermes.getStatus()).to.be.equal(0n)
     })
 
     it("should still be possible to settle more than maxStake if channel has a stake already", async () => {

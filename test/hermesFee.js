@@ -4,7 +4,9 @@ import { network } from 'hardhat'
 import { topUpTokens, topUpEthers, generateChannelId, keccak, setupDEX } from './utils/index.js'
 import {
     signIdentityRegistration,
-    createPromise
+    signChannelBeneficiaryChange,
+    createPromise,
+    generatePromise
 } from './utils/client.js'
 import * as wallet from './utils/wallet.js'
 
@@ -106,6 +108,25 @@ describe('Hermes fee', () => {
 
         const hermesBalance = await token.balanceOf(hermes)
         expect(hermesBalance).to.be.equal(expectedHermesBalance)
+    })
+
+    it('should charge hermes fee when settling with new beneficiary', async () => {
+        const channelId = generateChannelId(provider.address, hermes.target)
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
+        const amount = 1000n
+        const fee = 25n // 2.50%
+        const newBeneficiary = beneficiaries[2]
+        const initialHermesBalance = await token.balanceOf(hermes)
+
+        const nonce = await registry.lastNonce() + 1n
+        const beneficiaryChangeSignature = signChannelBeneficiaryChange(ChainID, registry.target, newBeneficiary, nonce, provider)
+        const promise = generatePromise(amount, Zero, channelState, hermesOperator, provider.address)
+        await expect(
+            hermes.settleWithBeneficiary(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature, newBeneficiary, beneficiaryChangeSignature)
+        ).to.emit(hermes, 'PromiseSettled').withArgs(provider.address, channelId, newBeneficiary, amount - fee, fee, promise.lock)
+
+        expect(await token.balanceOf(newBeneficiary)).to.be.equal(amount - fee)
+        expect(await token.balanceOf(hermes)).to.be.equal(initialHermesBalance - amount + fee)
     })
 
     it('should update hermes fee', async () => {

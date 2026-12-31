@@ -43,6 +43,10 @@ describe('Hermes closing', () => {
         expect(await registry.isHermes(hermes)).to.be.true
     })
 
+    it('should not allow to close hermes for not owner', async () => {
+        await expect(hermes.closeHermes()).to.be.revertedWith('Ownable: caller is not the owner')
+    })
+
     it('should be able to close hermes', async () => {
         const initialBalance = await token.balanceOf(hermes)
         expect(await hermes.getStatus()).to.be.equal(0n)  // 0 - Active, 1 - Paused, 2 - Punishment, 3 - Closed
@@ -59,6 +63,11 @@ describe('Hermes closing', () => {
         await expect(
             hermes.connect(operatorSigner).getStakeBack(beneficiaries[0])
         ).to.be.revertedWith('Hermes: timelock period should be already passed')
+    })
+
+    it('should not allow to get stake back for not owner even after timelock passes', async () => {
+        await time.setNextBlockTimestamp(closingTime + 3)
+        await expect(hermes.getStakeBack(beneficiaries[0])).to.be.revertedWith('Ownable: caller is not the owner')
     })
 
     it('should allow to get stake back after timelock passes', async () => {
