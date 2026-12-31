@@ -9,7 +9,7 @@
     },
     "scripts": {
         "build": "hardhat build",
-        "test": "echo 'No tests are migrated to Hardhat yet, see docs/specs/2026-12-28-hardhat3-migration.md'"
+        "test": "hardhat test test/channel.js"
     },
     "repository": {
         "type": "git",

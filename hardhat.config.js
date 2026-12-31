@@ -29,5 +29,12 @@ export default defineConfig({
             default: compiler,
             production: compiler
         }
+    },
+    networks: {
+        // In-memory network used by tests. They sign messages for chain ID 1.
+        default: {
+            type: 'edr-simulated',
+            chainId: 1
+        }
     }
 })

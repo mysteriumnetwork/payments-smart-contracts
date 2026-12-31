@@ -1,68 +1,49 @@
-const ethTx = require('@ethereumjs/tx').Transaction
-const ethUtils = require('ethereumjs-util')
-const BN = require('bn.js')
+import { artifacts } from 'hardhat'
+import { Transaction, getCreateAddress } from 'ethers'
 
-const registryBytecode = require('../build/contracts/Registry.json').bytecode
-const hermesBytecode = require('../build/contracts/HermesImplementation.json').bytecode
+const GAS_PRICE = 100000000000n // 100 Gwei
 
-
-function getRawTrasaction(byteCode, gasLimit, nonce = 0) {
-    return {
-        nonce: nonce,
-        gasPrice: 100000000000,        // 100 Gwei
-        gasLimit: gasLimit,
+function generateDeployTx(byteCode, gasLimit) {
+    const tx = Transaction.from({
+        type: 0,
+        nonce: 0,
+        gasPrice: GAS_PRICE,
+        gasLimit,
         value: 0,
         data: byteCode,
-        v: 27,
-        r: '0x4d797374657269756d204e6574776f726b207061796d656e742073797374656d', // Buffer.from('Mysterium Network payment system').toString('hex')
-        s: '0x4d797374657269756d204e6574776f726b207061796d656e742073797374656d'
+        signature: {
+            v: 27,
+            r: '0x4d797374657269756d204e6574776f726b207061796d656e742073797374656d', // Buffer.from('Mysterium Network payment system').toString('hex')
+            s: '0x4d797374657269756d204e6574776f726b207061796d656e742073797374656d'
+        }
+    })
+
+    return {
+        sender: tx.from,
+        rawTx: tx.serialized,
+        cost: tx.gasLimit * tx.gasPrice,
+        contractAddress: getCreateAddress({ from: tx.from, nonce: 0 })
     }
 }
 
-function generateDeployTx(byteCode, gasLimit = 3000000) {
-    // const tx = new ethTx(rawTransaction)
+async function deploy(account, contractName, gasLimit) {
+    const { bytecode } = await artifacts.readArtifact(contractName)
+    const txMetadata = generateDeployTx(bytecode, gasLimit)
 
-    const rawTransaction = getRawTrasaction(byteCode, gasLimit)
-    const tx = ethTx.fromTxData(rawTransaction)
-    const res = {
-        sender: ethUtils.toChecksumAddress(
-            tx.getSenderAddress().toString('hex')
-        ),
-        rawTx: '0x' + tx.serialize().toString('hex'),
-        contractAddress: ethUtils.toChecksumAddress(
-            '0x' + ethUtils.generateAddress(tx.getSenderAddress().toBuffer(), ethUtils.toBuffer(0)).toString('hex')
-        )
+    const deployedCode = await account.provider.getCode(txMetadata.contractAddress)
+    if (deployedCode === '0x') {
+        await account.sendTransaction({ to: txMetadata.sender, value: txMetadata.cost })
+        await account.provider.broadcastTransaction(txMetadata.rawTx)
     }
-    return res
+
+    return txMetadata.contractAddress
 }
 
-module.exports = async (web3, account = undefined) => {
-    if (!account) {
-        account = (await web3.eth.getAccounts())[0]
-    }
-
-    // Deploy Registry into deterministic address
-    const registryTxMetadata = generateDeployTx(registryBytecode, 3123766)
-    const deployedCode = await web3.eth.getCode(registryTxMetadata.contractAddress)
-    if (deployedCode.length <= 3) {
-        await web3.eth.sendTransaction({
-            from: account, to: registryTxMetadata.sender, value: '312376600000000000'
-        })
-        await web3.eth.sendSignedTransaction(registryTxMetadata.rawTx)
-    }
-
-    // Deploy HermesImplementation into deterministic address
-    const hermesTxMetadata = generateDeployTx(hermesBytecode, 3608745)
-    const deployedHermesCode = await web3.eth.getCode(hermesTxMetadata.contractAddress)
-    if (deployedHermesCode.length <= 3) {
-        await web3.eth.sendTransaction({
-            from: account, to: hermesTxMetadata.sender, value: '360874500000000000'
-        })
-        await web3.eth.sendSignedTransaction(hermesTxMetadata.rawTx)
-    }
-
+// Deploys Registry and HermesImplementation into deterministic addresses.
+// Gas limit is part of the signed transaction, so changing it changes the address too.
+export async function deployRegistry(account, { registryGasLimit = 3123766, hermesGasLimit = 3608745 } = {}) {
     return [
-        registryTxMetadata.contractAddress,
-        hermesTxMetadata.contractAddress
+        await deploy(account, 'Registry', registryGasLimit),
+        await deploy(account, 'HermesImplementation', hermesGasLimit)
     ]
 }
