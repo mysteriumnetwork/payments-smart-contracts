@@ -9,7 +9,8 @@
     },
     "scripts": {
         "build": "hardhat build",
-        "test": "hardhat test test/*.js"
+        "test": "hardhat test test/*.js",
+        "test:fork": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js test test/fork/*.js"
     },
     "repository": {
         "type": "git",

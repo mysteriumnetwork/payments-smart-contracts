@@ -1,4 +1,4 @@
-import { defineConfig } from 'hardhat/config'
+import { configVariable, defineConfig } from 'hardhat/config'
 import hardhatEthers from '@nomicfoundation/hardhat-ethers'
 import hardhatEthersChaiMatchers from '@nomicfoundation/hardhat-ethers-chai-matchers'
 import hardhatMocha from '@nomicfoundation/hardhat-mocha'
@@ -35,6 +35,15 @@ export default defineConfig({
         default: {
             type: 'edr-simulated',
             chainId: 1
+        },
+        // Local copy of live Polygon, used by `npm run test:fork`. RPC provider have to support historical blocks.
+        polygonFork: {
+            type: 'edr-simulated',
+            chainId: 137,
+            forking: {
+                url: configVariable('POLYGON_RPC_URL'),
+                blockNumber: 99984255  // 2026-12-31 01:51 UTC, before funds were taken from Hermes v3
+            }
         }
     }
 })

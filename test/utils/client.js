@@ -321,9 +321,9 @@ export function signChannelLoanReturnRequest(channelId, amount, fee, channelNonc
     return signature
 }
 
-export function signIdentityRegistration(registryAddress, hermesId, stake, fee, beneficiary, identity) {
+export function signIdentityRegistration(registryAddress, hermesId, stake, fee, beneficiary, identity, chainId = 1) {
     const message = Buffer.concat([
-        toBytes32Buffer(1), // ChainID = 1
+        toBytes32Buffer(chainId),
         Buffer.from(registryAddress.slice(2), 'hex'),
         Buffer.from(hermesId.slice(2), 'hex'),
         toBytes32Buffer(stake),
