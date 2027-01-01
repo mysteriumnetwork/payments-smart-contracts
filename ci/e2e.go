@@ -1,21 +1,20 @@
 package ci
 
 import (
-	"strings"
-
 	"github.com/magefile/mage/sh"
 	"github.com/rs/zerolog/log"
 )
 
+const imageName = "payments-smart-contracts"
+
 // E2e runs the e2e test suite.
 func E2e() error {
-	defer sh.RunV("docker-compose", "down")
-	err := sh.RunV("docker-compose", "up", "--build", "-d")
+	err := sh.RunV("docker", "build", "-t", imageName, ".")
 	if err != nil {
-		log.Info().Msg("Could not start containers")
+		log.Info().Msg("Could not build image")
 		return err
 	}
-	err = sh.RunV("docker", strings.Split("run --network payments-smart-contracts_default payments-smart-contracts_psc npm run e2e", " ")...)
+	err = sh.RunV("docker", "run", "--rm", imageName, "npm", "test")
 	if err != nil {
 		log.Info().Msg("Tests failed.")
 		return err

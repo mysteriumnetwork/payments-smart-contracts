@@ -2,7 +2,6 @@
 pragma solidity 0.8.9;
 
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import { IUniswapV2Router } from "./interfaces/IUniswapV2Router.sol";
 import { IERC20Token } from "./interfaces/IERC20Token.sol";
 import { FundsRecovery } from "./FundsRecovery.sol";
 import { Utils } from "./Utils.sol";
@@ -25,7 +24,8 @@ contract HermesImplementation is FundsRecovery, Utils {
     uint16 constant PUNISHMENT_PERCENT = 4;    // 0.04%
 
     IdentityRegistry internal registry;
-    address internal operator;                 // TODO have master operator who could change operator or manage funds
+    address internal operator;                 // signs payment promises, can be changed only by owner
+    bool internal settlementsPaused;           // emergency stop of all payouts made using promises
 
     uint256 internal totalStake;               // total amount staked by providers
 
@@ -33,7 +33,6 @@ contract HermesImplementation is FundsRecovery, Utils {
     uint256 internal maxStake;                 // maximal allowed provider's stake
     uint256 internal hermesStake;              // hermes stake is used to prove hermes' sustainability
     uint256 internal closingTimelock;          // blocknumber after which getting stake back will become possible
-    IUniswapV2Router internal dex;             // any uniswap v2 compatible dex router address
 
     enum Status { Active, Paused, Punishment, Closed } // hermes states
     Status internal status;
@@ -62,6 +61,10 @@ contract HermesImplementation is FundsRecovery, Utils {
 
     function getOperator() public view returns (address) {
         return operator;
+    }
+
+    function areSettlementsPaused() public view returns (bool) {
+        return settlementsPaused;
     }
 
     function getChannelId(address _identity) public view returns (bytes32) {
@@ -111,6 +114,9 @@ contract HermesImplementation is FundsRecovery, Utils {
     event HermesPunishmentActivated(uint256 activationBlockTime);
     event HermesPunishmentDeactivated();
     event HermesStakeReturned(address beneficiary);
+    event OperatorChanged(address indexed previousOperator, address indexed newOperator);
+    event SettlementsPaused();
+    event SettlementsResumed();
 
     /*
       ------------------------------------------- SETUP -------------------------------------------
@@ -118,7 +124,8 @@ contract HermesImplementation is FundsRecovery, Utils {
 
     // Because of proxy pattern this function is used insted of constructor.
     // Have to be called right after proxy deployment.
-    function initialize(address _token, address _operator, uint16 _fee, uint256 _minStake, uint256 _maxStake, address payable _dexAddress) public virtual {
+    // Last parameter (dex address) is not used anymore, but already deployed Registry still sends it.
+    function initialize(address _token, address _operator, uint16 _fee, uint256 _minStake, uint256 _maxStake, address payable) public virtual {
         require(!isInitialized(), "Hermes: have to be not initialized");
         require(_token != address(0), "Hermes: token can't be deployd into zero address");
         require(_operator != address(0), "Hermes: operator have to be set");
@@ -132,10 +139,6 @@ contract HermesImplementation is FundsRecovery, Utils {
         minStake = _minStake;
         maxStake = _maxStake;
         hermesStake = token.balanceOf(address(this));
-
-        // Approving all myst for dex, because MYST token's `transferFrom` is cheaper when there is approval of uint(-1)
-        token.approve(_dexAddress, type(uint256).max);
-        dex = IUniswapV2Router(_dexAddress);
 
         transferOwnership(_operator);
     }
@@ -171,6 +174,7 @@ contract HermesImplementation is FundsRecovery, Utils {
             isHermesActive(),
             "Hermes: hermes have to be in active state"
         ); // if hermes is not active, then users can only take stake back
+        require(!settlementsPaused, "Hermes: settlements are paused");
         require(
             validatePromise(_channelId, _amount, _transactorFee, _preimage, _signature),
             "Hermes: have to be properly signed payment promise"
@@ -245,25 +249,6 @@ contract HermesImplementation is FundsRecovery, Utils {
         token.transfer(_newBeneficiary, _amountToTransfer);
 
         emit PromiseSettled(_identity, _channelId, _newBeneficiary, _amountToTransfer, _fees, _preimage);
-    }
-
-    function settleWithDEX(address _identity, uint256 _amount, uint256 _transactorFee, bytes32 _preimage, bytes memory _signature) public {
-        address _beneficiary = registry.getBeneficiary(_identity);
-        require(_beneficiary != address(0), "Hermes: identity have to be registered, beneficiary have to be set");
-
-        // Calculate amount to transfer and settle promise
-        bytes32 _channelId = getChannelId(_identity);
-        (uint256 _amountToTransfer, uint256 _fees) = _settlePromise(_channelId, _amount, _transactorFee, _preimage, _signature, true, false);
-
-        // Transfer funds into beneficiary wallet via DEX
-        uint amountOutMin = 0;
-        address[] memory path = new address[](2);
-        path[0] = address(token);
-        path[1] = dex.WETH();
-
-        dex.swapExactTokensForETH(_amountToTransfer, amountOutMin, path, _beneficiary, block.timestamp);
-
-        emit PromiseSettled(_identity, _channelId, _beneficiary, _amountToTransfer, _fees, _preimage);
     }
 
     /*
@@ -347,7 +332,7 @@ contract HermesImplementation is FundsRecovery, Utils {
         uint256 _punishmentUnits = round(_timePassed, _unit) / _unit - 1;
 
         // Using 0.04% of total channels amount per time unit
-        uint256 _punishmentAmount = _punishmentUnits * round(totalStake * PUNISHMENT_PERCENT, 100) / 100;
+        uint256 _punishmentAmount = _punishmentUnits * round(totalStake * PUNISHMENT_PERCENT, 10000) / 10000;
         punishment.amount = punishment.amount + _punishmentAmount;  // XXX alternativelly we could send tokens into BlackHole (0x0000000...)
 
         uint256 _shouldHave = minimalExpectedBalance() + maxStake;  // hermes should have funds for at least one maxStake settlement
@@ -449,6 +434,28 @@ contract HermesImplementation is FundsRecovery, Utils {
         require(getStatus() == Status.Paused, "Hermes: have to be in paused state");
         status = Status.Active;
         emit ChannelOpeningActivated();
+    }
+
+    // Promises signed by previous operator become invalid, so not settled ones have to be signed again by new operator.
+    // Registry remembers the first operator forever: hermes address depends on it and only its key can change hermes URL.
+    // So hermes should be registered using separate safely kept key, which never signs promises.
+    function setOperator(address _newOperator) public onlyOwner {
+        require(_newOperator != address(0), "Hermes: operator have to be set");
+        emit OperatorChanged(operator, _newOperator);
+        operator = _newOperator;
+    }
+
+    // Stops all payouts made using promises. Payments into hermes, stake return and owner's withdrawals are not affected.
+    function pauseSettlements() public onlyOwner {
+        require(!settlementsPaused, "Hermes: settlements are already paused");
+        settlementsPaused = true;
+        emit SettlementsPaused();
+    }
+
+    function resumeSettlements() public onlyOwner {
+        require(settlementsPaused, "Hermes: settlements are not paused");
+        settlementsPaused = false;
+        emit SettlementsResumed();
     }
 
     function closeHermes() public onlyOwner {

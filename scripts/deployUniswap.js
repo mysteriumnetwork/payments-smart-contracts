@@ -1,40 +1,13 @@
-const deployFactoryTx = require('./UniswapV2Factory.json')
-const deployRouter01Tx = require('./UniswapV2Router01.json')
-const deployMigratorTx = require('./UniswapV2Migrator.json')
-const deployRouter02Tx = require('./UniswapV2Router02.json')
+import deployFactoryTx from './UniswapV2Factory.json' with { type: 'json' }
+import deployRouter01Tx from './UniswapV2Router01.json' with { type: 'json' }
+import deployMigratorTx from './UniswapV2Migrator.json' with { type: 'json' }
+import deployRouter02Tx from './UniswapV2Router02.json' with { type: 'json' }
+import { replayDeployTx } from './replayDeployTx.js'
 
-deploy = async (web3, account = undefined) => {
-    if (!account) {
-        account = (await web3.eth.getAccounts())[0]
-    }
-
-    // Deploy uniswap factory
-    const deployedFactoryCode = await web3.eth.getCode(deployFactoryTx.contractAddr)
-    if (deployedFactoryCode.length <= 3) {
-        // If factory is not there, it is first tx sender's transaction, lets give him some ethers for gas
-        await web3.eth.sendTransaction({
-            from: account, to: deployFactoryTx.sender, value: '300000000000000000' /* web3.utils.toWei(0.3) */
-        })
-        await web3.eth.sendSignedTransaction(deployFactoryTx.rawTx)
-    }
-
-    // Deploy uniswap router01
-    const deployedRouter01Code = await web3.eth.getCode(deployRouter01Tx.contractAddr)
-    if (deployedRouter01Code.length <= 3) {
-        await web3.eth.sendSignedTransaction(deployRouter01Tx.rawTx)
-    }
-
-    // Deploy uniswap migrator
-    const deployedMigratorCode = await web3.eth.getCode(deployMigratorTx.contractAddr)
-    if (deployedMigratorCode.length <= 3) {
-        await web3.eth.sendSignedTransaction(deployMigratorTx.rawTx)
-    }
-
-    // Deploy uniswap router02
-    const deployedRouter02Code = await web3.eth.getCode(deployRouter02Tx.contractAddr)
-    if (deployedRouter02Code.length <= 3) {
-        await web3.eth.sendSignedTransaction(deployRouter02Tx.rawTx)
-    }
+// All transactions have the same sender, so they have to be sent in order of their nonces
+export async function deployUniswap(account) {
+    await replayDeployTx(account, deployFactoryTx)
+    await replayDeployTx(account, deployRouter01Tx)
+    await replayDeployTx(account, deployMigratorTx)
+    await replayDeployTx(account, deployRouter02Tx)
 }
-
-module.exports.deploy = deploy

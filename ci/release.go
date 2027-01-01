@@ -2,9 +2,7 @@ package ci
 
 import (
 	"errors"
-	"fmt"
 	"os"
-	"strings"
 
 	"github.com/magefile/mage/mg"
 	"github.com/magefile/mage/sh"
@@ -18,7 +16,7 @@ func installGhrIfNeeded() error {
 	}
 	log.Info().Msg("ghr not found, will install")
 	// Ideally, I'd just use a library, but all of them seem to live in the main package, so no import :(
-	return sh.RunV("go", "get", "-u", "github.com/tcnksm/ghr")
+	return sh.RunV("go", "install", "github.com/tcnksm/ghr@v0.13.0")
 }
 
 // Release releases the artifacts
@@ -36,31 +34,31 @@ func Release() error {
 
 	log.Info().Msgf("releasing for TAG: %v", tag)
 
-	defer sh.RunV("docker-compose", "down")
-	err := sh.RunV("docker-compose", "build", "psc")
+	err := sh.RunV("docker", "build", "-t", imageName, ".")
 	if err != nil {
-		log.Error().Err(err).Msgf("could not build container")
+		log.Error().Err(err).Msgf("could not build image")
 		return err
 	}
 
-	err = sh.RunV("docker-compose", "up", "-d")
+	containerID, err := sh.Output("docker", "create", imageName)
 	if err != nil {
-		log.Error().Err(err).Msgf("could not build container")
+		log.Error().Err(err).Msgf("could not create container")
 		return err
 	}
+	defer sh.Run("docker", "rm", containerID)
 
+	// Old files should not get into release
+	err = sh.Rm("./build/contracts")
+	if err != nil {
+		log.Error().Err(err).Msgf("could not remove old build artifacts")
+		return err
+	}
 	_ = os.Mkdir("./build", 0700)
-	o, err := sh.Output("docker", strings.Split("ps -a --filter ancestor=payments-smart-contracts_psc --format {{.ID}}", " ")...)
-	if err != nil {
-		log.Error().Err(err).Msgf("could not get container ID")
-		return err
-	}
-
-	err = sh.RunV("docker", strings.Split(fmt.Sprintf("cp %v:/src/build/ ./build", strings.TrimSpace(o)), " ")...)
+	err = sh.RunV("docker", "cp", containerID+":/src/build/contracts", "./build/contracts")
 	if err != nil {
 		log.Error().Err(err).Msgf("could not copy build artifacts")
 		return err
 	}
 
-	return sh.RunV("ghr", "-replace", "-t", token, tag, "./build/build/contracts/")
+	return sh.RunV("ghr", "-replace", "-t", token, tag, "./build/contracts/")
 }

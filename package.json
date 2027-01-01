@@ -3,16 +3,19 @@
     "version": "2.2.0",
     "description": "Smart contracts for Mysterium Network payments flow",
     "main": "index.js",
+    "type": "module",
+    "engines": {
+        "node": ">=22.13.0"
+    },
     "scripts": {
-        "test": "truffle test",
-        "e2e": "truffle test --network e2e",
-        "compile": "truffle compile",
-        "migrate": "truffle migrate",
-        "flatten": "sh flattener.sh",
-        "deploy-goerli": "truffle deploy --network goerli",
-        "deploy-mumbai": "truffle deploy --network mumbai",
-        "deploy-polygon": "truffle deploy --network polygon",
-        "deploy-ethereum": "truffle deploy --network ethereum"
+        "build": "hardhat build",
+        "build:release": "hardhat build --build-profile production && node scripts/collectReleaseFiles.js",
+        "flatten": "node scripts/flatten.js",
+        "deploy:dry-run": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js run scripts/deployToPolygon.js --network polygonFork --build-profile production",
+        "deploy:polygon": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js run scripts/deployToPolygon.js --network polygon --build-profile production",
+        "deploy:testnet": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js run scripts/deployToTestnet.js --network testnet",
+        "test": "hardhat test test/*.js",
+        "test:fork": "node --env-file-if-exists=.env node_modules/hardhat/dist/src/cli.js test test/fork/*.js"
     },
     "repository": {
         "type": "git",
@@ -25,22 +28,16 @@
     },
     "homepage": "https://github.com/mysteriumnetwork/payments-smart-contracts#readme",
     "dependencies": {
-        "@ethereumjs/tx": "^3.3.2",
-        "@ethersproject/contracts": "^5.4.1",
-        "@ethersproject/providers": "^5.4.5",
-        "@ethersproject/solidity": "^5.4.0",
-        "@openzeppelin/contracts": "4.3.2",
-        "@truffle/hdwallet-provider": "1.5.1",
-        "chai": "^4.3.4",
-        "chai-as-promised": "^7.1.1",
-        "chai-bn": "^0.2.1",
-        "eth-json-rpc-filters": "^4.2.2",
-        "ethereumjs-util": "^7.0.10",
-        "ganache-cli": "^6.12.2",
-        "lodash": "^4.17.21",
-        "secp256k1": "^4.0.2",
-        "truffle": "^5.4.15",
-        "truffle-flattener": "^1.5.0",
-        "web3-utils": "^1.6.0"
+        "@openzeppelin/contracts": "4.9.6"
+    },
+    "devDependencies": {
+        "@nomicfoundation/hardhat-ethers": "^4.2.3",
+        "@nomicfoundation/hardhat-ethers-chai-matchers": "^3.0.14",
+        "@nomicfoundation/hardhat-mocha": "^4.0.2",
+        "@nomicfoundation/hardhat-network-helpers": "^3.0.12",
+        "chai": "^6.3.0",
+        "ethers": "^6.18.0",
+        "hardhat": "^3.25.0",
+        "mocha": "^12.0.3"
     }
 }

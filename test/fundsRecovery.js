@@ -1,236 +1,232 @@
-const {BN} = require('web3-utils')
-const {
+import { expect } from 'chai'
+import { network } from 'hardhat'
+import {
     deriveContractAddress,
     topUpEthers,
     topUpTokens,
     setupDEX
-} = require('./utils/index.js')
+} from './utils/index.js'
 
-const Registry = artifacts.require("Registry")
-const ChannelImplementation = artifacts.require("TestChannelImplementation")
-const HermesImplementation = artifacts.require("HermesImplementation")
-const TestHermesImplementation = artifacts.require("TestHermesImplementation")
-const Token = artifacts.require("TestMystToken")
-const FundsRecovery = artifacts.require("TestFundsRecovery")
+const { ethers } = await network.create()
+const accounts = await ethers.getSigners()
 
-const OneEther = web3.utils.toWei(new BN(1), 'ether')
-const OneToken = web3.utils.toWei(new BN('100000000'), 'wei')
-const Zero = new BN(0)
-const ZeroAddress = '0x0000000000000000000000000000000000000000'
+const OneToken = 100000000n
+const Zero = 0n
+const ZeroAddress = ethers.ZeroAddress
 
 async function getExpectedSmartContractAddress(deployer) {
-    const nonce = await web3.eth.getTransactionCount(deployer)
-    return deriveContractAddress(deployer, nonce)
+    const nonce = await ethers.provider.getTransactionCount(deployer)
+    return deriveContractAddress(deployer.address, nonce)
 }
 
-contract('General tests for funds recovery', ([txMaker, owner, fundsDestination, ...otherAccounts]) => {
+describe('General tests for funds recovery', () => {
+    const [txMaker, owner, fundsDestination, ...otherAccounts] = accounts
     let token, nativeToken, contract, expectedAddress, topupAmount
     before(async () => {
-        token = await Token.new()
-        nativeToken = await Token.new() // This special token which usually shoudn't be recoverable
+        token = await ethers.deployContract('TestMystToken')
+        nativeToken = await ethers.deployContract('TestMystToken') // This special token which usually shoudn't be recoverable
 
         // Toup some tokens and ethers into expected address
         expectedAddress = await getExpectedSmartContractAddress(owner)
-        topupAmount = tokensToMint = 0.7 * OneEther
+        topupAmount = ethers.parseEther('0.7')
         await topUpEthers(otherAccounts[3], expectedAddress, topupAmount)
         await topUpTokens(token, expectedAddress, topupAmount)
     })
 
     it('should deploy funds recovery contract into expected address', async () => {
-        contract = await FundsRecovery.new(nativeToken.address, { from: owner })
-        expect(contract.address.toLowerCase()).to.be.equal(expectedAddress.toLowerCase())
+        contract = await ethers.deployContract('TestFundsRecovery', [nativeToken], owner)
+        expect(contract.target).to.be.equal(expectedAddress)
     })
 
     it('only owner should successfully set funds destination', async () => {
         // Not contract owner can't set funds destination
-        await contract.setFundsDestination(fundsDestination, { from: txMaker }).should.be.rejected
+        await expect(
+            contract.connect(txMaker).setFundsDestination(fundsDestination)
+        ).to.be.revertedWith('Ownable: caller is not the owner')
         expect(await contract.getFundsDestination()).to.be.equal(ZeroAddress)
 
         // Tx make from owner account should suceed
-        await contract.setFundsDestination(fundsDestination, { from: owner }).should.be.fulfilled
-        expect(await contract.getFundsDestination()).to.be.equal(fundsDestination)
+        await contract.connect(owner).setFundsDestination(fundsDestination)
+        expect(await contract.getFundsDestination()).to.be.equal(fundsDestination.address)
     })
 
     it('anyone should successfully claim ethers', async () => {
-        const initialBalance = await web3.eth.getBalance(fundsDestination)
+        const initialBalance = await ethers.provider.getBalance(fundsDestination)
 
-        await contract.claimNativeCoin().should.be.fulfilled
+        await contract.connect(txMaker).claimNativeCoin()
 
-        const expectedBalance = Number(initialBalance) + topupAmount
-        expect(await web3.eth.getBalance(fundsDestination)).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + topupAmount
+        expect(await ethers.provider.getBalance(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('anyone should successfully claim tokens', async () => {
         const initialBalance = await token.balanceOf(fundsDestination)
 
-        await contract.claimTokens(token.address).should.be.fulfilled
+        await contract.connect(txMaker).claimTokens(token)
 
-        const expectedBalance = Number(initialBalance) + topupAmount;
-        (await token.balanceOf(fundsDestination)).should.be.bignumber.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + topupAmount
+        expect(await token.balanceOf(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('native tokens should be not possible to claim', async () => {
-        await topUpTokens(nativeToken, contract.address, OneToken)
-        await contract.claimTokens(nativeToken.address).should.be.rejected
+        await topUpTokens(nativeToken, contract, OneToken)
+        await expect(contract.connect(txMaker).claimTokens(nativeToken)).to.be.revertedWith("native token funds can't be recovered")
     })
 })
 
-contract('Registry funds recovery', ([_, txMaker, identity, account, fundsDestination, ...otherAccounts]) => {
+describe('Registry funds recovery', () => {
+    const [_, txMaker, identity, account, fundsDestination, ...otherAccounts] = accounts
     let token, channelImplementation, hermesImplementation, dex, registry, topupAmount, tokensAmount
     before(async () => {
-        token = await Token.new()
+        token = await ethers.deployContract('TestMystToken')
         dex = await setupDEX(token, _)
-        hermesImplementation = await HermesImplementation.new()
-        channelImplementation = await ChannelImplementation.new(token.address, dex.address, identity, hermesImplementation.address, Zero)
+        hermesImplementation = await ethers.deployContract('HermesImplementation')
+        channelImplementation = await ethers.deployContract('TestChannelImplementation', [token, dex, identity, hermesImplementation, Zero])
     })
 
     it('should topup some ethers and tokens into future registry address', async () => {
-        const nonce = await web3.eth.getTransactionCount(txMaker)
-        const registryAddress = deriveContractAddress(txMaker, nonce)
+        const registryAddress = await getExpectedSmartContractAddress(txMaker)
 
         // Topup some ethers into expected registry address
-        topupAmount = 0.4 * OneEther
+        topupAmount = ethers.parseEther('0.4')
         await topUpEthers(otherAccounts[3], registryAddress, topupAmount)
 
-        tokensAmount = web3.utils.toWei(new BN(8), 'ether')
+        tokensAmount = ethers.parseEther('8')
         await topUpTokens(token, registryAddress, tokensAmount)
 
         const balance = await token.balanceOf(registryAddress)
-        balance.should.be.bignumber.equal(tokensAmount)
+        expect(balance).to.be.equal(tokensAmount)
 
         // Deploy registry smart contract
-        const nativeToken = await Token.new() // Native token is used as main unit of value in channels. We're recovering any other tokens but not this.
+        const nativeToken = await ethers.deployContract('TestMystToken') // Native token is used as main unit of value in channels. We're recovering any other tokens but not this.
         dex = await setupDEX(nativeToken, _)
-        registry = await Registry.new({ from: txMaker })
-        await registry.initialize(nativeToken.address, dex.address, 0, channelImplementation.address, hermesImplementation.address, ZeroAddress, { from: txMaker })
-        expect(registry.address.toLowerCase()).to.be.equal(registryAddress.toLowerCase())
+        registry = await ethers.deployContract('Registry', txMaker)
+        await registry.connect(txMaker).initialize(nativeToken, dex, 0, channelImplementation, hermesImplementation, ZeroAddress)
+        expect(registry.target).to.be.equal(registryAddress)
 
         // Set funds destination
-        await registry.setFundsDestination(fundsDestination, { from: txMaker })
+        await registry.connect(txMaker).setFundsDestination(fundsDestination)
     })
 
     it('should recover ethers sent to registry before its deployment', async () => {
-        const initialBalance = new BN(await web3.eth.getBalance(fundsDestination))
-        const amount = new BN(topupAmount.toString())
-        await registry.claimNativeCoin().should.be.fulfilled
-        const expectedBalance = initialBalance.add(amount)
-        expect(await web3.eth.getBalance(fundsDestination)).to.be.equal(expectedBalance.toString())
+        const initialBalance = await ethers.provider.getBalance(fundsDestination)
+        await registry.connect(_).claimNativeCoin()
+        const expectedBalance = initialBalance + topupAmount
+        expect(await ethers.provider.getBalance(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('should recover any tokens send to registry', async () => {
         const initialBalance = await token.balanceOf(fundsDestination)
 
-        await registry.claimTokens(token.address).should.be.fulfilled
+        await registry.connect(_).claimTokens(token)
 
-        const expectedBalance = initialBalance.add(tokensAmount)
-        expect((await token.balanceOf(fundsDestination)).toString()).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + tokensAmount
+        expect(await token.balanceOf(fundsDestination)).to.be.equal(expectedBalance)
     })
 })
 
-contract('Channel implementation funds recovery', ([_, txMaker, identity, identity2, fundsDestination, ...otherAccounts]) => {
+describe('Channel implementation funds recovery', () => {
+    const [_, txMaker, identity, identity2, fundsDestination, ...otherAccounts] = accounts
     let token, nativeToken, channelImplementation, topupAmount, tokensToMint
     before(async () => {
-        token = await Token.new()
-        nativeToken = await Token.new()
+        token = await ethers.deployContract('TestMystToken')
+        nativeToken = await ethers.deployContract('TestMystToken')
     })
 
     it('should topup some ethers and tokens into future identity implementation smart contract address', async () => {
-        const nonce = await web3.eth.getTransactionCount(txMaker)
-        const implementationAddress = deriveContractAddress(txMaker, nonce)
+        const implementationAddress = await getExpectedSmartContractAddress(txMaker)
 
         // Topup some ethers into expected proxyAddress
-        topupAmount = 0.4 * OneEther
+        topupAmount = ethers.parseEther('0.4')
         await topUpEthers(otherAccounts[3], implementationAddress, topupAmount)
 
-        tokensToMint = web3.utils.toWei(new BN(5), 'ether')
+        tokensToMint = ethers.parseEther('5')
         await topUpTokens(token, implementationAddress, tokensToMint)
 
         const balance = await token.balanceOf(implementationAddress)
-        balance.should.be.bignumber.equal(tokensToMint)
+        expect(balance).to.be.equal(tokensToMint)
 
         // Deploy IdentityImplementation smart contract
-        const hermesImplementation = await HermesImplementation.new()
+        const hermesImplementation = await ethers.deployContract('HermesImplementation')
         const dex = await setupDEX(nativeToken, _)
-        channelImplementation = await ChannelImplementation.new(nativeToken.address, dex.address, txMaker, hermesImplementation.address, Zero, { from: txMaker })
-        expect(channelImplementation.address.toLowerCase()).to.be.equal(implementationAddress.toLowerCase())
+        channelImplementation = await ethers.deployContract('TestChannelImplementation', [nativeToken, dex, txMaker, hermesImplementation, Zero], txMaker)
+        expect(channelImplementation.target).to.be.equal(implementationAddress)
 
         // Set funds destination
-        await channelImplementation.setFundsDestination(fundsDestination, { from: txMaker })
+        await channelImplementation.connect(txMaker).setFundsDestination(fundsDestination)
     })
 
     it('should recover ethers sent to identity implementation before its deployment', async () => {
-        const initialBalance = new BN(await web3.eth.getBalance(fundsDestination))
-        const amount = new BN(topupAmount.toString())
-        await channelImplementation.claimNativeCoin().should.be.fulfilled
+        const initialBalance = await ethers.provider.getBalance(fundsDestination)
+        await channelImplementation.connect(_).claimNativeCoin()
 
-        const expectedBalance = initialBalance.add(amount)
-        expect(await web3.eth.getBalance(fundsDestination)).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + topupAmount
+        expect(await ethers.provider.getBalance(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('should recover any tokens send to identity implementation smart contract', async () => {
         const initialBalance = await token.balanceOf(fundsDestination)
 
-        await channelImplementation.claimTokens(token.address).should.be.fulfilled
+        await channelImplementation.connect(_).claimTokens(token)
 
-        const expectedBalance = initialBalance.add(tokensToMint)
-        expect((await token.balanceOf(fundsDestination)).toString()).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + tokensToMint
+        expect(await token.balanceOf(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('native tokens should be not possible to claim', async () => {
-        await topUpTokens(nativeToken, channelImplementation.address, OneToken)
-        await channelImplementation.claimTokens(nativeToken.address).should.be.rejected
+        await topUpTokens(nativeToken, channelImplementation, OneToken)
+        await expect(channelImplementation.connect(_).claimTokens(nativeToken)).to.be.revertedWith("native token funds can't be recovered")
     })
 })
 
-contract('Hermes funds recovery', ([_, txMaker, account, fundsDestination, ...otherAccounts]) => {
+describe('Hermes funds recovery', () => {
+    const [_, txMaker, account, fundsDestination, ...otherAccounts] = accounts
     let token, nativeToken, hermesImplementation, topupAmount, tokensToMint, dex
     before(async () => {
-        token = await Token.new()
-        nativeToken = await Token.new()
+        token = await ethers.deployContract('TestMystToken')
+        nativeToken = await ethers.deployContract('TestMystToken')
         dex = await setupDEX(token, _)
     })
 
     it('should topup some ethers and tokens into future hermes smart contract address', async () => {
-        const nonce = await web3.eth.getTransactionCount(txMaker)
-        const implementationAddress = deriveContractAddress(txMaker, nonce)
+        const implementationAddress = await getExpectedSmartContractAddress(txMaker)
 
         // Topup some ethers into expected proxyAddress
-        topupAmount = 0.4 * OneEther
+        topupAmount = ethers.parseEther('0.4')
         await topUpEthers(otherAccounts[3], implementationAddress, topupAmount)
 
-        tokensToMint = web3.utils.toWei(new BN(5), 'ether')
+        tokensToMint = ethers.parseEther('5')
         await topUpTokens(token, implementationAddress, tokensToMint)
 
         // Deploy Hermes smart contract
-        hermesImplementation = await TestHermesImplementation.new({ from: txMaker })
-        await hermesImplementation.initialize(nativeToken.address, account, 0, 25, OneToken, dex.address)
-        expect(hermesImplementation.address.toLowerCase()).to.be.equal(implementationAddress.toLowerCase())
+        hermesImplementation = await ethers.deployContract('TestHermesImplementation', txMaker)
+        await hermesImplementation.connect(_).initialize(nativeToken, account, 0, 25, OneToken, dex)
+        expect(hermesImplementation.target).to.be.equal(implementationAddress)
 
         // Set funds destination
-        await hermesImplementation.setFundsDestination(fundsDestination, { from: account })
+        await hermesImplementation.connect(account).setFundsDestination(fundsDestination)
     })
 
     it('should recover ethers sent to hermes contract before its deployment', async () => {
-        const initialBalance = new BN(await web3.eth.getBalance(fundsDestination))
+        const initialBalance = await ethers.provider.getBalance(fundsDestination)
 
-        topupAmount = new BN(topupAmount.toString())
-        await hermesImplementation.claimNativeCoin().should.be.fulfilled
+        await hermesImplementation.connect(_).claimNativeCoin()
 
-        const expectedBalance = topupAmount.add(new BN(initialBalance))
-        expect(await web3.eth.getBalance(fundsDestination)).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + topupAmount
+        expect(await ethers.provider.getBalance(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('should recover any tokens send to hermes smart contract', async () => {
         const initialBalance = await token.balanceOf(fundsDestination)
 
-        await hermesImplementation.claimTokens(token.address).should.be.fulfilled
+        await hermesImplementation.connect(_).claimTokens(token)
 
-        const expectedBalance = initialBalance.add(tokensToMint)
-        expect((await token.balanceOf(fundsDestination)).toString()).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + tokensToMint
+        expect(await token.balanceOf(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('native tokens should be not possible to claim', async () => {
-        await topUpTokens(nativeToken, hermesImplementation.address, OneToken)
-        await hermesImplementation.claimTokens(nativeToken.address).should.be.rejected
+        await topUpTokens(nativeToken, hermesImplementation, OneToken)
+        await expect(hermesImplementation.connect(_).claimTokens(nativeToken)).to.be.revertedWith("native token funds can't be recovered")
     })
 })

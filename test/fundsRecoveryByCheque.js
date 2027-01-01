@@ -1,5 +1,6 @@
-const {BN} = require('web3-utils')
-const {
+import { expect } from 'chai'
+import { network } from 'hardhat'
+import {
     genCreate2Address,
     signMessage,
     setupDEX,
@@ -7,18 +8,16 @@ const {
     topUpEthers,
     topUpTokens,
     toBytes32Buffer
-} = require('./utils/index.js')
-const wallet = require('./utils/wallet.js')
-const signIdentityRegistration = require('./utils/client.js').signIdentityRegistration
+} from './utils/index.js'
+import * as wallet from './utils/wallet.js'
+import { signIdentityRegistration } from './utils/client.js'
 
-const Registry = artifacts.require("Registry")
-const ChannelImplementation = artifacts.require("ChannelImplementation")
-const HermesImplementation = artifacts.require("HermesImplementation")
-const Token = artifacts.require("TestMystToken")
+const { ethers } = await network.create()
+const [txMaker, owner, fundsDestination, ...otherAccounts] = await ethers.getSigners()
 
-const OneEther = web3.utils.toWei('1', 'ether')
-const Zero = new BN(0)
-const ZeroAddress = '0x0000000000000000000000000000000000000000'
+const OneEther = ethers.parseEther('1')
+const Zero = 0n
+const ZeroAddress = ethers.ZeroAddress
 const hermesURL = Buffer.from('http://test.hermes')
 
 function createCheque(signer, channelId, destination, nonce) {
@@ -37,32 +36,32 @@ function createCheque(signer, channelId, destination, nonce) {
     return signature
 }
 
-contract('Full path (in channel using cheque) test for funds recovery', ([txMaker, owner, fundsDestination, ...otherAccounts]) => {
+describe('Full path (in channel using cheque) test for funds recovery', () => {
     const identity = wallet.generateAccount()     // Generate identity
     const identityHash = identity.address         // identity hash = keccak(publicKey)[:20]
     const hermes = wallet.generateAccount()   // Generate hub operator keys
     const hermesOperator = hermes.address
-    let token, registry, channel, hermesId, expectedAddress, topupAmount, tokensToMint
+    let token, nativeToken, registry, channel, hermesId, expectedAddress, topupAmount, tokensToMint
     before(async () => {
-        token = await Token.new()
-        nativeToken = await Token.new()
+        token = await ethers.deployContract('TestMystToken')
+        nativeToken = await ethers.deployContract('TestMystToken')
         const dex = await setupDEX(nativeToken, txMaker)
-        const channelImplementation = await ChannelImplementation.new()
-        const hermesImplementation = await HermesImplementation.new()
-        registry = await Registry.new()
-        await registry.initialize(nativeToken.address, dex.address, 0, channelImplementation.address, hermesImplementation.address, ZeroAddress)
+        const channelImplementation = await ethers.deployContract('ChannelImplementation')
+        const hermesImplementation = await ethers.deployContract('HermesImplementation')
+        registry = await ethers.deployContract('Registry')
+        await registry.initialize(nativeToken, dex, 0, channelImplementation, hermesImplementation, ZeroAddress)
 
         hermesId = await registry.getHermesAddress(hermesOperator)
-        expectedAddress = await genCreate2Address(identityHash, hermesId, registry, channelImplementation.address)
+        expectedAddress = await genCreate2Address(identityHash, hermesId, registry, channelImplementation)
 
         // Topup some tokens and ethers into expected address
-        topupAmount = tokensToMint = 0.7 * OneEther
+        topupAmount = tokensToMint = ethers.parseEther('0.7')
         await topUpEthers(otherAccounts[3], expectedAddress, topupAmount)
         await topUpTokens(token, expectedAddress, tokensToMint)
 
         // Topup some tokens into txMaker address so it could register hermes
         await topUpTokens(nativeToken, txMaker, 10)
-        await nativeToken.approve(registry.address, 10)
+        await nativeToken.approve(registry, 10)
     })
 
     it('should register hermes', async () => {
@@ -71,54 +70,56 @@ contract('Full path (in channel using cheque) test for funds recovery', ([txMake
     })
 
     it('should register identity', async () => {
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, Zero, fundsDestination, identity)
-        await registry.registerIdentity(hermesId, Zero, Zero, fundsDestination, signature).should.be.fulfilled
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, Zero, fundsDestination.address, identity)
+        await registry.registerIdentity(hermesId, Zero, Zero, fundsDestination, signature)
         hermesId = await registry.getHermesAddress(hermesOperator)
         expect(await registry.isRegistered(identityHash)).to.be.true
-        expect((await registry.getChannelAddress(identityHash, hermesId)).toLowerCase()).to.be.equal(expectedAddress.toLowerCase())
+        expect(await registry.getChannelAddress(identityHash, hermesId)).to.be.equal(expectedAddress)
     })
 
     it('should fail recovering funds when destination is not set', async () => {
-        channel = await ChannelImplementation.at(expectedAddress)
-        await channel.claimNativeCoin().should.be.rejected
+        channel = await ethers.getContractAt('ChannelImplementation', expectedAddress)
+        await expect(channel.claimNativeCoin()).to.be.revertedWithoutReason(ethers)
         expect(await channel.getFundsDestination()).to.be.equal(ZeroAddress)
     })
 
     it('should fail setting funds destination using standard function', async () => {
-        await channel.setFundsDestination(fundsDestination).should.be.rejected
+        await expect(channel.setFundsDestination(fundsDestination)).to.be.revertedWith('Ownable: caller is not the owner')
         expect(await channel.getFundsDestination()).to.be.equal(ZeroAddress)
     })
 
     it('should set funds destination using checque', async () => {
-        const nonce = new BN(0)
-        const signature = createCheque(identity, channel.address, fundsDestination, nonce)
-        await channel.setFundsDestinationByCheque(fundsDestination, signature).should.be.fulfilled
-        expect(await channel.getFundsDestination()).to.be.equal(fundsDestination)
+        const nonce = 0
+        const signature = createCheque(identity, channel.target, fundsDestination.address, nonce)
+        await channel.setFundsDestinationByCheque(fundsDestination, signature)
+        expect(await channel.getFundsDestination()).to.be.equal(fundsDestination.address)
     })
 
     it('should fail setting funds destination using wrong identity', async () => {
         const secondIdentity = wallet.generateAccount()
-        const nonce = new BN(1)
-        const signature = createCheque(secondIdentity, channel.address, otherAccounts[1], nonce)
-        await channel.setFundsDestinationByCheque(fundsDestination, nonce, signature).should.be.rejected
-        expect(await channel.getFundsDestination()).to.be.equal(fundsDestination)
+        const nonce = 1
+        const signature = createCheque(secondIdentity, channel.target, otherAccounts[1].address, nonce)
+        await expect(
+            channel.setFundsDestinationByCheque(otherAccounts[1], signature)
+        ).to.be.revertedWith('Channel: have to be signed by proper identity')
+        expect(await channel.getFundsDestination()).to.be.equal(fundsDestination.address)
     })
 
     it('should recover ethers', async () => {
-        const initialBalance = await web3.eth.getBalance(fundsDestination)
+        const initialBalance = await ethers.provider.getBalance(fundsDestination)
 
-        await channel.claimNativeCoin({ from: otherAccounts[1] }).should.be.fulfilled
+        await channel.connect(otherAccounts[1]).claimNativeCoin()
 
-        const expectedBalance = Number(initialBalance) + topupAmount
-        expect(await web3.eth.getBalance(fundsDestination)).to.be.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + topupAmount
+        expect(await ethers.provider.getBalance(fundsDestination)).to.be.equal(expectedBalance)
     })
 
     it('should recover tokens', async () => {
         const initialBalance = await token.balanceOf(fundsDestination)
 
-        await channel.claimTokens(token.address).should.be.fulfilled
+        await channel.claimTokens(token)
 
-        const expectedBalance = Number(initialBalance) + topupAmount;
-        (await token.balanceOf(fundsDestination)).should.be.bignumber.equal(expectedBalance.toString())
+        const expectedBalance = initialBalance + tokensToMint
+        expect(await token.balanceOf(fundsDestination)).to.be.equal(expectedBalance)
     })
 })

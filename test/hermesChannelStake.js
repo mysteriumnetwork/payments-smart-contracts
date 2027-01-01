@@ -3,42 +3,39 @@
     Tested functions can be found in smart-contract code at `contracts/HermesImplementation.sol`.
 */
 
-const { BN } = require('web3-utils');
-const {
+import { expect } from 'chai'
+import { network } from 'hardhat'
+import {
     generateChannelId,
     topUpTokens,
     topUpEthers,
     setupDEX
-} = require('./utils/index.js')
-const wallet = require('./utils/wallet.js')
-const {
+} from './utils/index.js'
+import * as wallet from './utils/wallet.js'
+import {
     signIdentityRegistration,
     signChannelLoanReturnRequest,
     generatePromise
-} = require('./utils/client.js')
-const { assertEvent } = require('./utils/tests.js')
-const { expect } = require('chai')
+} from './utils/client.js'
 
-const MystToken = artifacts.require("TestMystToken")
-const HermesImplementation = artifacts.require("TestHermesImplementation")
+const { ethers } = await network.create()
+const [txMaker, ...accounts] = await ethers.getSigners()
+const [beneficiaryA, beneficiaryB, beneficiaryC] = accounts.map(account => account.address)
 
-const ChannelImplementation = artifacts.require("ChannelImplementation")
-const Registry = artifacts.require("Registry")
-
-const OneToken = web3.utils.toWei(new BN('100000000'), 'wei')
-const OneEther = web3.utils.toWei(new BN(1), 'ether')
-const Zero = new BN(0)
-const ZeroAddress = '0x0000000000000000000000000000000000000000'
-const One = new BN(1)
+const OneToken = 100000000n
+const OneEther = ethers.parseEther('1')
+const Zero = 0n
+const ZeroAddress = ethers.ZeroAddress
+const One = 1n
 const hermesURL = Buffer.from('http://test.hermes')
 
 const operatorPrivKey = Buffer.from('d6dd47ec61ae1e85224cec41885eec757aa77d518f8c26933e5d9f0cda92f3c3', 'hex')
 
-const minStake = new BN(25)
-const maxStake = new BN(50000)
-const hermesStake = new BN(100000)
+const minStake = 25n
+const maxStake = 50000n
+const hermesStake = 100000n
 
-contract("Channel stake tests", ([txMaker, beneficiaryA, beneficiaryB, beneficiaryC, ...otherAccounts]) => {
+describe("Channel stake tests", () => {
     const operator = wallet.generateAccount(operatorPrivKey)
     const providerA = wallet.generateAccount()
     const providerB = wallet.generateAccount()
@@ -46,19 +43,19 @@ contract("Channel stake tests", ([txMaker, beneficiaryA, beneficiaryB, beneficia
 
     let token, hermes, registry, promise
     before(async () => {
-        token = await MystToken.new()
+        token = await ethers.deployContract('TestMystToken')
         const dex = await setupDEX(token, txMaker)
-        const hermesImplementation = await HermesImplementation.new()
-        const channelImplementation = await ChannelImplementation.new()
-        registry = await Registry.new()
-        await registry.initialize(token.address, dex.address, hermesStake, channelImplementation.address, hermesImplementation.address, ZeroAddress)
+        const hermesImplementation = await ethers.deployContract('TestHermesImplementation')
+        const channelImplementation = await ethers.deployContract('ChannelImplementation')
+        registry = await ethers.deployContract('Registry')
+        await registry.initialize(token, dex, hermesStake, channelImplementation, hermesImplementation, ZeroAddress)
 
         // Give some ethers for gas for operator
         await topUpEthers(txMaker, operator.address, OneEther)
 
         // Give tokens for txMaker so it could use them registration and staking
         await topUpTokens(token, txMaker, OneToken)
-        await token.approve(registry.address, OneToken)
+        await token.approve(registry, OneToken)
     })
 
     it("should register and initialize hermes", async () => {
@@ -67,162 +64,202 @@ contract("Channel stake tests", ([txMaker, beneficiaryA, beneficiaryB, beneficia
         expect(await registry.isHermes(hermesId)).to.be.true
 
         // Initialise hermes object
-        hermes = await HermesImplementation.at(hermesId)
+        hermes = await ethers.getContractAt('TestHermesImplementation', hermesId)
 
         // Topup some balance for hermes
-        await topUpTokens(token, hermes.address, OneToken)
+        await topUpTokens(token, hermes, OneToken)
     })
 
     it("should reject opening provider channel with not enough stake", async () => {
-        const expectedChannelId = generateChannelId(providerA.address, hermes.address)
-        const stakeAmount = minStake.sub(One);  // one token less than min stake
+        const expectedChannelId = generateChannelId(providerA.address, hermes.target)
+        const stakeAmount = minStake - One  // one token less than min stake
 
         // TopUp channel -> send or mint tokens into channel address
-        const channelAddress = await registry.getChannelAddress(providerA.address, hermes.address)
+        const channelAddress = await registry.getChannelAddress(providerA.address, hermes.target)
         await token.mint(channelAddress, stakeAmount)
-        expect(Number(await token.balanceOf(channelAddress))).to.be.equal(stakeAmount.toNumber())
+        expect(await token.balanceOf(channelAddress)).to.be.equal(stakeAmount)
 
         // Register identity and open channel with hermes
-        const signature = signIdentityRegistration(registry.address, hermes.address, stakeAmount, Zero, beneficiaryA, providerA)
-        await registry.registerIdentity(hermes.address, stakeAmount, Zero, beneficiaryA, signature).should.be.rejected
+        const signature = signIdentityRegistration(registry.target, hermes.target, stakeAmount, Zero, beneficiaryA, providerA)
+        await expect(
+            registry.registerIdentity(hermes.target, stakeAmount, Zero, beneficiaryA, signature)
+        ).to.be.revertedWith('Hermes: min stake amount not reached')
 
         expect(await registry.isRegistered(providerA.address)).to.be.false
         expect(await hermes.isChannelOpened(expectedChannelId)).to.be.false
     })
 
     it("should properly open channel with hermes", async () => {
-        const expectedChannelId = generateChannelId(providerA.address, hermes.address)
+        const expectedChannelId = generateChannelId(providerA.address, hermes.target)
         const stakeAmount = minStake
 
         // TopUp channel -> send or mint tokens into channel address
-        const channelAddress = await registry.getChannelAddress(providerA.address, hermes.address)
+        const channelAddress = await registry.getChannelAddress(providerA.address, hermes.target)
         await token.mint(channelAddress, stakeAmount)
 
         // Register identity and open channel with hermes
-        const signature = signIdentityRegistration(registry.address, hermes.address, stakeAmount, Zero, beneficiaryA, providerA)
-        await registry.registerIdentity(hermes.address, stakeAmount, Zero, beneficiaryA, signature)
+        const signature = signIdentityRegistration(registry.target, hermes.target, stakeAmount, Zero, beneficiaryA, providerA)
+        await registry.registerIdentity(hermes.target, stakeAmount, Zero, beneficiaryA, signature)
 
         expect(await registry.isRegistered(providerA.address)).to.be.true
         expect(await hermes.isChannelOpened(expectedChannelId)).to.be.true
     })
 
     it("should be possible to settle promise", async () => {
-        const channelId = generateChannelId(providerA.address, hermes.address)
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
-        const amountToPay = new BN('100')
+        const channelId = generateChannelId(providerA.address, hermes.target)
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
+        const amountToPay = 100n
         const balanceBefore = await token.balanceOf(beneficiaryA)
 
         promise = generatePromise(amountToPay, Zero, channelState, operator)
         await hermes.settlePromise(providerA.address, promise.amount, promise.fee, promise.lock, promise.signature)
 
         const balanceAfter = await token.balanceOf(beneficiaryA)
-        balanceAfter.should.be.bignumber.equal(balanceBefore.add(amountToPay))
+        expect(balanceAfter).to.be.equal(balanceBefore + amountToPay)
     })
 
     it("should fail settling promise on channel with zero stake", async () => {
         // Register identity with zero stake
-        const channelId = generateChannelId(providerB.address, hermes.address)
+        const channelId = generateChannelId(providerB.address, hermes.target)
 
-        const regSignature = signIdentityRegistration(registry.address, hermes.address, Zero, Zero, beneficiaryB, providerB)
-        await registry.registerIdentity(hermes.address, Zero, Zero, beneficiaryB, regSignature)
+        const regSignature = signIdentityRegistration(registry.target, hermes.target, Zero, Zero, beneficiaryB, providerB)
+        await registry.registerIdentity(hermes.target, Zero, Zero, beneficiaryB, regSignature)
 
         expect(await registry.isRegistered(providerB.address)).to.be.true
         expect(await hermes.isChannelOpened(channelId)).to.be.false
 
         // Try settling issued promise
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
-        const amountToPay = new BN('100')
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
+        const amountToPay = 100n
         const balanceBefore = await token.balanceOf(beneficiaryB)
 
         promise = generatePromise(amountToPay, Zero, channelState, operator)
-        await hermes.settlePromise(providerB.address, promise.amount, promise.fee, promise.lock, promise.signature).should.be.rejected
+        await expect(
+            hermes.settlePromise(providerB.address, promise.amount, promise.fee, promise.lock, promise.signature)
+        ).to.be.revertedWith('Hermes: not enough stake')
 
-        balanceBefore.should.be.bignumber.equal(await token.balanceOf(beneficiaryB))
+        expect(await token.balanceOf(beneficiaryB)).to.be.equal(balanceBefore)
     })
 
     it("should fail adding not enough stake", async () => {
-        const channelId = generateChannelId(providerB.address, hermes.address)
-        const stakeAmount = minStake.sub(One)
+        const channelId = generateChannelId(providerB.address, hermes.target)
+        const stakeAmount = minStake - One
 
-        await token.approve(hermes.address, minStake)
-        await hermes.increaseStake(channelId, stakeAmount).should.be.rejected
+        await token.approve(hermes, minStake)
+        await expect(
+            hermes.increaseStake(channelId, stakeAmount)
+        ).to.be.revertedWith("Hermes: stake can't be less than required min stake")
     })
 
     it("should properly settle after increasing stake", async () => {
         // Increase channel stake
-        const channelId = generateChannelId(providerB.address, hermes.address)
+        const channelId = generateChannelId(providerB.address, hermes.target)
         const stakeAmount = minStake
 
-        await token.approve(hermes.address, stakeAmount)
+        await token.approve(hermes, stakeAmount)
         await hermes.increaseStake(channelId, stakeAmount)
 
         const channel = await hermes.channels(channelId)
-        expect(channel.stake.toNumber()).to.be.equal(stakeAmount.toNumber())
+        expect(channel.stake).to.be.equal(stakeAmount)
 
         // Settle promise
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
-        const amountToPay = new BN('100')
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
+        const amountToPay = 100n
         const balanceBefore = await token.balanceOf(beneficiaryB)
 
         promise = generatePromise(amountToPay, Zero, channelState, operator)
         await hermes.settlePromise(providerB.address, promise.amount, promise.fee, promise.lock, promise.signature)
 
         const balanceAfter = await token.balanceOf(beneficiaryB)
-        balanceAfter.should.be.bignumber.equal(balanceBefore.add(amountToPay))
+        expect(balanceAfter).to.be.equal(balanceBefore + amountToPay)
 
-        const settledAmount = (await hermes.channels(channelId)).settled.toNumber()
-        expect(settledAmount).to.be.equal(amountToPay.toNumber())
+        const settledAmount = (await hermes.channels(channelId)).settled
+        expect(settledAmount).to.be.equal(amountToPay)
     })
 
     it("should fail decreasing stake into lower than minStake", async () => {
-        const channelId = generateChannelId(providerB.address, hermes.address)
+        const channelId = generateChannelId(providerB.address, hermes.target)
         const channel = await hermes.channels(channelId)
 
-        const nonce = channel.lastUsedNonce.add(One)
+        const nonce = channel.lastUsedNonce + One
         const signature = signChannelLoanReturnRequest(channelId, One, Zero, nonce, providerB)
 
-        await hermes.decreaseStake(providerB.address, One, Zero, signature).should.be.rejected
+        await expect(
+            hermes.decreaseStake(providerB.address, One, Zero, signature)
+        ).to.be.revertedWith("Hermes: stake can't be less than required min stake")
 
-        const channelStake = (await hermes.channels(channelId)).stake.toNumber()
-        expect(channelStake).to.be.equal(channel.stake.toNumber())
+        const channelStake = (await hermes.channels(channelId)).stake
+        expect(channelStake).to.be.equal(channel.stake)
     })
 
     it("should decrease stake into zero even when minStake is set", async () => {
-        const channelId = generateChannelId(providerB.address, hermes.address)
+        const channelId = generateChannelId(providerB.address, hermes.target)
         const channel = await hermes.channels(channelId)
         const initialChannelStake = channel.stake
         const initialBalance = await token.balanceOf(beneficiaryB)
 
-        const nonce = channel.lastUsedNonce.add(One)
+        const nonce = channel.lastUsedNonce + One
         const signature = signChannelLoanReturnRequest(channelId, initialChannelStake, Zero, nonce, providerB)
 
         await hermes.decreaseStake(providerB.address, initialChannelStake, Zero, signature)
 
-        const channelStake = (await hermes.channels(channelId)).stake.toNumber()
-        expect(channelStake).to.be.equal(0)
+        const channelStake = (await hermes.channels(channelId)).stake
+        expect(channelStake).to.be.equal(0n)
 
         const beneficiaryBalance = await token.balanceOf(beneficiaryB)
-        beneficiaryBalance.should.be.bignumber.equal(initialBalance.add(initialChannelStake))
+        expect(beneficiaryBalance).to.be.equal(initialBalance + initialChannelStake)
+    })
+
+    it("should fail decreasing stake when request is not signed by provider", async () => {
+        const channelId = generateChannelId(providerA.address, hermes.target)
+        const channel = await hermes.channels(channelId)
+        expect(channel.stake).to.be.equal(minStake)
+
+        const nonce = channel.lastUsedNonce + One
+        const signature = signChannelLoanReturnRequest(channelId, channel.stake, Zero, nonce, providerB)
+
+        await expect(
+            hermes.decreaseStake(providerA.address, channel.stake, Zero, signature)
+        ).to.be.revertedWith('Hermes: have to be signed by channel party')
+    })
+
+    it("should pay transactor fee from returned stake", async () => {
+        const channelId = generateChannelId(providerA.address, hermes.target)
+        const channel = await hermes.channels(channelId)
+        const amount = channel.stake
+        const transactorFee = 5n
+
+        const hermesBalanceBefore = await token.balanceOf(hermes)
+        const beneficiaryBalanceBefore = await token.balanceOf(beneficiaryA)
+        const transactorBalanceBefore = await token.balanceOf(txMaker)
+
+        const nonce = channel.lastUsedNonce + One
+        const signature = signChannelLoanReturnRequest(channelId, amount, transactorFee, nonce, providerA)
+        await hermes.decreaseStake(providerA.address, amount, transactorFee, signature)
+
+        expect(await token.balanceOf(beneficiaryA)).to.be.equal(beneficiaryBalanceBefore + amount - transactorFee)
+        expect(await token.balanceOf(txMaker)).to.be.equal(transactorBalanceBefore + transactorFee)
+        expect(await token.balanceOf(hermes)).to.be.equal(hermesBalanceBefore - amount)
     })
 
     it("should allow settle into stake to increase channel stake", async () => {
         // Register identity with zero stake
-        const channelId = generateChannelId(providerC.address, hermes.address)
+        const channelId = generateChannelId(providerC.address, hermes.target)
 
-        const regSignature = signIdentityRegistration(registry.address, hermes.address, Zero, Zero, beneficiaryC, providerC)
-        await registry.registerIdentity(hermes.address, Zero, Zero, beneficiaryC, regSignature)
+        const regSignature = signIdentityRegistration(registry.target, hermes.target, Zero, Zero, beneficiaryC, providerC)
+        await registry.registerIdentity(hermes.target, Zero, Zero, beneficiaryC, regSignature)
 
         expect(await registry.isRegistered(providerC.address)).to.be.true
         expect(await hermes.isChannelOpened(channelId)).to.be.false
 
         // Increase channel stake via promise settlement
-        const channelState = Object.assign({}, { channelId }, await hermes.channels(channelId))
+        const channelState = Object.assign({}, { channelId }, (await hermes.channels(channelId)).toObject())
         const amountToPay = minStake
 
         const promise = generatePromise(amountToPay, Zero, channelState, operator, providerC.address)
         await hermes.settleIntoStake(promise.identity, promise.amount, promise.fee, promise.lock, promise.signature)
 
         const channelStake = (await hermes.channels(channelId)).stake
-        channelStake.should.be.bignumber.equal(amountToPay)
+        expect(channelStake).to.be.equal(amountToPay)
     })
 })

@@ -1,25 +1,17 @@
-require('chai')
-    .use(require('chai-as-promised'))
-    .should()
-const { BN } = require('web3-utils')
+import { expect } from 'chai'
+import { network } from 'hardhat'
+import { genCreate2Address, topUpTokens, setupDEX } from './utils/index.js'
+import { signIdentityRegistration, signUrlUpdate } from './utils/client.js'
+import { generateAccount } from './utils/wallet.js'
+import { deployRegistry } from '../scripts/deployRegistry.js'
 
-const genCreate2Address = require('./utils/index.js').genCreate2Address
-const topUpTokens = require('./utils/index.js').topUpTokens
-const setupDEX = require('./utils/index.js').setupDEX
-const { signIdentityRegistration, signUrlUpdate } = require('./utils/client.js')
-const generateAccount = require('./utils/wallet.js').generateAccount
+const { ethers } = await network.create()
+const [txMaker, minter, fundsDestination, ...otherAccounts] = await ethers.getSigners()
 
-const deployRegistry = require('../scripts/deployRegistry')
-
-const Registry = artifacts.require("Registry")
-const ChannelImplementation = artifacts.require("ChannelImplementation")
-const HermesImplementation = artifacts.require("HermesImplementation")
-const MystToken = artifacts.require("TestMystToken")
-
-const OneEther = web3.utils.toWei('1', 'ether')
-const OneToken = web3.utils.toWei(new BN('100000000'), 'wei')
-const Zero = new BN(0)
-const ZeroAddress = '0x0000000000000000000000000000000000000000'
+const OneEther = ethers.parseEther('1')
+const OneToken = 100000000n
+const Zero = 0n
+const ZeroAddress = ethers.ZeroAddress
 function generateIdentities(amount) {
     return (amount <= 0) ? [generateAccount()] : [generateAccount(), ...generateIdentities(amount - 1)]
 }
@@ -29,62 +21,66 @@ const operator = generateAccount()
 const hermesOperator = operator.address
 const hermesOperator2 = generateAccount().address
 
-contract('Deterministic registry', ([txMaker, ...otherAccounts]) => {
+describe('Deterministic registry', () => {
     let token, channelImplementation, hermesImplementation, dex, registry
     before(async () => {
-        token = await MystToken.new()
+        token = await ethers.deployContract('TestMystToken')
         dex = await setupDEX(token, txMaker)
-        channelImplementation = await ChannelImplementation.new()
+        channelImplementation = await ethers.deployContract('ChannelImplementation')
 
-        const [registryAddress, hermesImplementationAddress] = await deployRegistry(web3, txMaker)
-        registry = await Registry.at(registryAddress)
-        hermesImplementation = await HermesImplementation.at(hermesImplementationAddress)
+        const [registryAddress, hermesImplementationAddress] = await deployRegistry(txMaker)
+        registry = await ethers.getContractAt('Registry', registryAddress)
+        hermesImplementation = await ethers.getContractAt('HermesImplementation', hermesImplementationAddress)
 
         // Topup some tokens into txMaker address so it could register hermes
         await topUpTokens(token, txMaker, 10000)
-        await token.approve(registry.address, 10000)
+        await token.approve(registry, 10000)
     })
 
     it('should allow to initialize not initialized registry', async () => {
-        if (! await registry.isInitialized()) {
-            expect(await registry.token()).to.be.equal(ZeroAddress)
-            await registry.initialize(token.address, dex.address, 0, channelImplementation.address, hermesImplementation.address, ZeroAddress)
+        expect(await registry.isInitialized()).to.be.false
+        expect(await registry.token()).to.be.equal(ZeroAddress)
+        await registry.initialize(token, dex, 0, channelImplementation, hermesImplementation, ZeroAddress)
 
-            expect(await registry.token()).to.be.equal(token.address)
-            expect(await registry.dex()).to.be.equal(dex.address)
-            expect(await registry.getChannelImplementation()).to.be.equal(channelImplementation.address)
-            expect(await registry.getHermesImplementation()).to.be.equal(hermesImplementation.address)
-            expect(await registry.token()).to.be.equal(token.address)
-            expect(await registry.owner()).to.be.equal(txMaker)
-        }
+        expect(await registry.token()).to.be.equal(token.target)
+        expect(await registry.dex()).to.be.equal(dex.target)
+        expect(await registry.getChannelImplementation()).to.be.equal(channelImplementation.target)
+        expect(await registry.getHermesImplementation()).to.be.equal(hermesImplementation.target)
+        expect(await registry.token()).to.be.equal(token.target)
+        expect(await registry.owner()).to.be.equal(txMaker.address)
+
         expect(await registry.isInitialized()).to.be.true
     })
 
     it('should reject attempt to initialize already initialized registry', async () => {
         expect(await registry.isInitialized()).to.be.true
-        await registry.initialize(token.address, dex.address, 10, channelImplementation.address, hermesImplementation.address, ZeroAddress).should.be.rejected
+        await expect(
+            registry.initialize(token, dex, 10, channelImplementation, hermesImplementation, ZeroAddress)
+        ).to.be.revertedWith('Registry: is already initialized')
     })
 
     it('should have hermes implementation deployed into deterministic address', async () => {
-        const expectedAddress = '0xB6D6838664c7DB04Fe33F0E2EeD950Ac17a3dcbD'
+        // Address depends on `hermesGasLimit` above and on exact bytecode, so it have to be updated after any change
+        // in HermesImplementation, contracts it imports (even in comments) or compiler settings.
+        const expectedAddress = '0x46b7a626606Ed3319Ab6DC642d9DFc1837877c51'
         expect(await registry.getHermesImplementation()).to.be.equal(expectedAddress)
     })
 })
 
-contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => {
-    let token, channelImplementation, hermesImplementation, hermesId, dex, registry
+describe('Registry', () => {
+    let token, channelImplementation, hermesImplementation, hermesId, hermes3Id, dex, registry
     before(async () => {
-        token = await MystToken.new()
+        token = await ethers.deployContract('TestMystToken')
         dex = await setupDEX(token, txMaker)
-        hermesImplementation = await HermesImplementation.new()
-        channelImplementation = await ChannelImplementation.new()
+        hermesImplementation = await ethers.deployContract('HermesImplementation')
+        channelImplementation = await ethers.deployContract('ChannelImplementation')
 
-        registry = await Registry.new()
-        await registry.initialize(token.address, dex.address, 0, channelImplementation.address, hermesImplementation.address, ZeroAddress)
+        registry = await ethers.deployContract('Registry')
+        await registry.initialize(token, dex, 0, channelImplementation, hermesImplementation, ZeroAddress)
 
         // Topup some tokens into txMaker address so it could register hermes
         await topUpTokens(token, txMaker, 10000)
-        await token.approve(registry.address, 10000)
+        await token.approve(registry, 10000)
     })
 
     it('should register hermes', async () => {
@@ -96,22 +92,22 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
 
     it('hermes should have proper URL', async () => {
         const expectedURL = 'http://test.hermes'
-        expect(Buffer.from((await registry.getHermesURL(hermesId)).slice(2), 'hex').toString()).to.be.equal(expectedURL)
+        expect(ethers.toUtf8String(await registry.getHermesURL(hermesId))).to.be.equal(expectedURL)
     })
 
     it('should be possible to change hermes URL', async () => {
         const newURL = 'https://test.hermes/api/v2'
-        const nonce = new BN(0)
-        const signature = signUrlUpdate(registry.address, hermesId, newURL, nonce, operator)
+        const nonce = 0n
+        const signature = signUrlUpdate(registry.target, hermesId, newURL, nonce, operator)
         await registry.updateHermesURL(hermesId, Buffer.from(newURL), signature)
 
-        expect(Buffer.from((await registry.getHermesURL(hermesId)).slice(2), 'hex').toString()).to.be.equal(newURL)
+        expect(ethers.toUtf8String(await registry.getHermesURL(hermesId))).to.be.equal(newURL)
     })
 
     it('should register identity having 0 balance', async () => {
         const identity = identities[0]
         const identityHash = identity.address
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, Zero, fundsDestination, identity)
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, Zero, fundsDestination.address, identity)
 
         expect(await registry.isRegistered(identityHash)).to.be.false
         await registry.registerIdentity(hermesId, Zero, Zero, fundsDestination, signature)
@@ -120,29 +116,33 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
 
     it('should reject second attempt to create same channel', async () => {
         const identity = identities[0]
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, Zero, fundsDestination, identity)
-        await registry.registerIdentity(hermesId, Zero, Zero, fundsDestination, signature).should.be.rejected
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, Zero, fundsDestination.address, identity)
+        await expect(
+            registry.registerIdentity(hermesId, Zero, Zero, fundsDestination, signature)
+        ).to.be.revertedWithoutReason(ethers)
     })
 
     it('should reject registration with different beneficiary for already registered identity', async () => {
         const identity = identities[0]
-        const beneficiary = otherAccounts[0]
+        const beneficiary = otherAccounts[0].address
 
         expect(await registry.isRegistered(identity.address)).to.be.true
 
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, Zero, beneficiary, identity)
-        await registry.registerIdentity(hermesId, Zero, Zero, beneficiary, signature).should.be.rejected
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, Zero, beneficiary, identity)
+        await expect(
+            registry.registerIdentity(hermesId, Zero, Zero, beneficiary, signature)
+        ).to.be.revertedWithoutReason(ethers)
     })
 
     it('identity contract should be deployed into predefined address and be EIP1167 proxy', async () => {
         const identityHash = identities[0].address
-        const channelAddress = await genCreate2Address(identityHash, hermesId, registry, channelImplementation.address)
-        const byteCode = await web3.eth.getCode(channelAddress)
+        const channelAddress = await genCreate2Address(identityHash, hermesId, registry, channelImplementation)
+        const byteCode = await ethers.provider.getCode(channelAddress)
 
         // We're expecting EIP1167 minimal proxy pointing into identity implementation address
         const expectedByteCode = [
             '0x363d3d373d3d3d363d73',
-            channelImplementation.address.slice(2),
+            channelImplementation.target.slice(2),
             '5af43d82803e903d91602b57fd5bf3'
         ].join('').toLocaleLowerCase()
 
@@ -150,12 +150,14 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
     })
 
     it("should fail registering identity with unregistered hermes", async () => {
-        const unregisteredHermes = (await HermesImplementation.new()).address
+        const unregisteredHermes = (await ethers.deployContract('HermesImplementation')).target
         const identity = identities[4]
 
         expect(await registry.isRegistered(identity.address)).to.be.false
-        const signature = signIdentityRegistration(registry.address, unregisteredHermes, Zero, Zero, fundsDestination, identity)
-        await registry.registerIdentity(unregisteredHermes, Zero, Zero, fundsDestination, signature).should.be.rejected
+        const signature = signIdentityRegistration(registry.target, unregisteredHermes, Zero, Zero, fundsDestination.address, identity)
+        await expect(
+            registry.registerIdentity(unregisteredHermes, Zero, Zero, fundsDestination, signature)
+        ).to.be.revertedWith('Registry: hermes have to be registered')
         expect(await registry.isRegistered(identity.address)).to.be.false
     })
 
@@ -165,11 +167,13 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
         const txFee = 1
         const secondIdentity = identities[1]
         const secondIdentityHash = secondIdentity.address
-        const channelAddress = await genCreate2Address(secondIdentityHash, hermesId, registry, channelImplementation.address)
-        expect(Number(await token.balanceOf(channelAddress))).to.be.equal(0)
+        const channelAddress = await genCreate2Address(secondIdentityHash, hermesId, registry, channelImplementation)
+        expect(await token.balanceOf(channelAddress)).to.be.equal(0n)
 
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, txFee, fundsDestination, secondIdentity)
-        await registry.registerIdentity(hermesId, Zero, txFee, fundsDestination, signature).should.be.rejected
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, txFee, fundsDestination.address, secondIdentity)
+        await expect(
+            registry.registerIdentity(hermesId, Zero, txFee, fundsDestination, signature)
+        ).to.be.revertedWith('Registry: not enough funds in channel to cover fees')
         expect(await registry.isRegistered(secondIdentityHash)).to.be.false
     })
 
@@ -177,16 +181,16 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
         const txFee = 100
         const secondIdentity = identities[1]
         const secondIdentityHash = secondIdentity.address
-        const channelAddress = await genCreate2Address(secondIdentityHash, hermesId, registry, channelImplementation.address)
-        expect(Number(await token.balanceOf(channelAddress))).to.be.equal(0)
+        const channelAddress = await genCreate2Address(secondIdentityHash, hermesId, registry, channelImplementation)
+        expect(await token.balanceOf(channelAddress)).to.be.equal(0n)
 
         // TopUp channel -> send or mint tokens into channel address
-        const topUpAmount = 1000000
+        const topUpAmount = 1000000n
         await token.mint(channelAddress, topUpAmount)
-        expect(Number(await token.balanceOf(channelAddress))).to.be.equal(topUpAmount)
+        expect(await token.balanceOf(channelAddress)).to.be.equal(topUpAmount)
 
         // Register identity
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, txFee, fundsDestination, secondIdentity)
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, txFee, fundsDestination.address, secondIdentity)
         await registry.registerIdentity(hermesId, Zero, txFee, fundsDestination, signature)
         expect(await registry.isRegistered(secondIdentityHash)).to.be.true
     })
@@ -194,41 +198,41 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
     it("should send transaction fee for txMaker", async () => {
         const thirdIdentity = identities[2]
         const thirdIdentityHash = thirdIdentity.address
-        const channelAddress = await genCreate2Address(thirdIdentityHash, hermesId, registry, channelImplementation.address)
-        const transactionFee = new BN(5)
+        const channelAddress = await genCreate2Address(thirdIdentityHash, hermesId, registry, channelImplementation)
+        const transactionFee = 5n
         const balanceBefore = await token.balanceOf(txMaker)
 
         // TopUp channel -> send or mint tokens into channel address
-        const topUpAmount = 1000000
+        const topUpAmount = 1000000n
         await token.mint(channelAddress, topUpAmount)
-        expect(Number(await token.balanceOf(channelAddress))).to.be.equal(topUpAmount)
+        expect(await token.balanceOf(channelAddress)).to.be.equal(topUpAmount)
 
         // Register identity
-        const signature = signIdentityRegistration(registry.address, hermesId, Zero, transactionFee, fundsDestination, thirdIdentity)
+        const signature = signIdentityRegistration(registry.target, hermesId, Zero, transactionFee, fundsDestination.address, thirdIdentity)
         await registry.registerIdentity(hermesId, Zero, transactionFee, fundsDestination, signature)
         expect(await registry.isRegistered(thirdIdentityHash)).to.be.true
 
         // txMaker should own some tokens
-        expect(Number(await token.balanceOf(txMaker))).to.be.equal(balanceBefore.add(transactionFee).toNumber())
+        expect(await token.balanceOf(txMaker)).to.be.equal(balanceBefore + transactionFee)
     })
 
     // ==================== Implementation versioning ======================
 
     it("should be possible to set second implementation version", async () => {
-        channelImplementation2 = await ChannelImplementation.new()
-        hermesImplementation2 = await HermesImplementation.new()
+        const channelImplementation2 = await ethers.deployContract('ChannelImplementation')
+        const hermesImplementation2 = await ethers.deployContract('HermesImplementation')
 
-        await registry.setImplementations(channelImplementation2.address, hermesImplementation2.address)
+        await registry.setImplementations(channelImplementation2, hermesImplementation2)
 
-        expect((await registry.getLastImplVer()).toNumber()).to.be.equal(1)
-        expect(await registry.getChannelImplementation()).to.be.equal(channelImplementation2.address)
-        expect(await registry.getHermesImplementation()).to.be.equal(hermesImplementation2.address)
+        expect(await registry.getLastImplVer()).to.be.equal(1n)
+        expect(await registry.getChannelImplementation()).to.be.equal(channelImplementation2.target)
+        expect(await registry.getHermesImplementation()).to.be.equal(hermesImplementation2.target)
     })
 
     it("should be able to register hermes for previously unknown operator", async () => {
         const hermesURL = Buffer.from('http://test.hermes')
         await registry.registerHermes(hermesOperator2, 10, 0, 25, OneToken, hermesURL)
-        hermes2Id = await registry.getHermesAddress(hermesOperator2)
+        const hermes2Id = await registry.getHermesAddress(hermesOperator2)
         expect(await registry.isHermes(hermes2Id)).to.be.true
     })
 
@@ -241,13 +245,15 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
 
     it("should fail to register one more hermes with same implementation", async () => {
         const hermesURL = Buffer.from('http://test2.hermes')
-        await registry.registerHermes(hermesOperator, 10, 0, 25, OneToken, hermesURL).should.be.rejected
+        await expect(
+            registry.registerHermes(hermesOperator, 10, 0, 25, OneToken, hermesURL)
+        ).to.be.revertedWith('Registry: hermes already registered')
     })
 
     it('should register identity with v2 channel', async () => {
         const identity = identities[3]
         const identityHash = identity.address
-        const signature = signIdentityRegistration(registry.address, hermes3Id, Zero, Zero, fundsDestination, identity)
+        const signature = signIdentityRegistration(registry.target, hermes3Id, Zero, Zero, fundsDestination.address, identity)
 
         expect(await registry.isRegistered(identityHash)).to.be.false
         await registry.registerIdentity(hermes3Id, Zero, Zero, fundsDestination, signature)
@@ -259,41 +265,39 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
         const identityHash = identity.address
         expect(await registry.isRegistered(identityHash)).to.be.true
 
-        const signature = signIdentityRegistration(registry.address, hermes3Id, Zero, Zero, fundsDestination, identity)
+        const signature = signIdentityRegistration(registry.target, hermes3Id, Zero, Zero, fundsDestination.address, identity)
         await registry.registerIdentity(hermes3Id, Zero, Zero, fundsDestination, signature)
 
         // Recheck that both identities channels are still there
-        const chOld = await ChannelImplementation.at(await registry.getChannelAddress(identityHash, hermesId))
+        const chOld = await ethers.getContractAt('ChannelImplementation', await registry.getChannelAddress(identityHash, hermesId))
         expect(await chOld.isInitialized()).to.be.true
 
-        const chNew = await ChannelImplementation.at(await registry.getChannelAddress(identityHash, hermes3Id))
+        const chNew = await ethers.getContractAt('ChannelImplementation', await registry.getChannelAddress(identityHash, hermes3Id))
         expect(await chNew.isInitialized()).to.be.true
 
-        expect(chOld.address).to.be.not.equal(chNew.address)
+        expect(chOld.target).to.be.not.equal(chNew.target)
     })
 
     it("should fail setting wrong implementation address", async () => {
-        fakeChannelImplementation = generateAccount().address
-        fakeHermesImplementation = generateAccount().address
-        await registry.setImplementations(fakeChannelImplementation, fakeHermesImplementation).should.be.rejected
+        const fakeChannelImplementation = generateAccount().address
+        const fakeHermesImplementation = generateAccount().address
+        await expect(
+            registry.setImplementations(fakeChannelImplementation, fakeHermesImplementation)
+        ).to.be.revertedWith('Registry: implementations have to be smart contracts')
     })
 
     it("only owner should be able to set new implementation", async () => {
-        const channelImplementation3 = await ChannelImplementation.new()
-        const hermesImplementation3 = await HermesImplementation.new()
+        const channelImplementation3 = await ethers.deployContract('ChannelImplementation')
+        const hermesImplementation3 = await ethers.deployContract('HermesImplementation')
 
         // Anyone else except owner should be rejected
-        await registry.setImplementations(
-            channelImplementation3.address,
-            hermesImplementation3.address,
-            { from: otherAccounts[0] }
-        ).should.be.rejected
+        await expect(
+            registry.connect(otherAccounts[0]).setImplementations(channelImplementation3, hermesImplementation3)
+        ).to.be.revertedWith('Ownable: caller is not the owner')
 
-        await registry.setImplementations(
-            channelImplementation3.address,
-            hermesImplementation3.address, { from: await registry.owner() }
-        )
-        expect((await registry.getLastImplVer()).toNumber()).to.be.equal(2)
+        expect(await registry.owner()).to.be.equal(txMaker.address)
+        await registry.connect(txMaker).setImplementations(channelImplementation3, hermesImplementation3)
+        expect(await registry.getLastImplVer()).to.be.equal(2n)
     })
 
     // ==================== Other functionality ======================
@@ -309,24 +313,24 @@ contract('Registry', ([txMaker, minter, fundsDestination, ...otherAccounts]) => 
         hermes.identity = await registry.getHermesAddress(hermes.operator.address)
         expect(await registry.isHermes(hermes.identity)).to.be.true
 
-        const unregisteredHermes = await HermesImplementation.new()
-        expect(await registry.isHermes(unregisteredHermes.address)).to.be.false
+        const unregisteredHermes = await ethers.deployContract('HermesImplementation')
+        expect(await registry.isHermes(unregisteredHermes)).to.be.false
     })
 
     it('should revert when ethers are sent to registry', async () => {
-        await registry.sendTransaction({
-            from: minter,
+        await expect(minter.sendTransaction({
+            to: registry,
             value: OneEther,
-            gas: 200000
-        }).should.be.rejected
+            gasLimit: 200000
+        })).to.be.revertedWith('Registry: Rejecting tx with ethers sent')
     })
 
     it('registry should have proper channel address calculations', async () => {
         const identityHash = identities[0].address
         expect(
-            await genCreate2Address(identityHash, hermesId, registry, channelImplementation.address)
+            await genCreate2Address(identityHash, hermesId, registry, channelImplementation)
         ).to.be.equal(
-            (await registry.getChannelAddress(identityHash, hermesId)).toLowerCase()
+            await registry.getChannelAddress(identityHash, hermesId)
         )
     })
 })

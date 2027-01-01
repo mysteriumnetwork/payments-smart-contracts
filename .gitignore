@@ -36,6 +36,10 @@ bower_components
 */build
 /build
 
+# Hardhat build output
+/artifacts
+/cache
+
 # Dependency directories
 node_modules/
 jspm_packages/
